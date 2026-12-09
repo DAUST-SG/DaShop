@@ -12,8 +12,10 @@ const SITE_URL = process.env.SITE_URL || "https://shop.daustgov.com";
 // The browser never supplies a price, a total or a payment id.
 export const placeOrder = action({
   args: checkoutArgs,
-  handler: async (ctx, args): Promise<{ orderId: string; checkoutUrl: string }> => {
+  handler: async (ctx, args): Promise<{ orderId: string; checkoutUrl?: string; invoiced?: boolean }> => {
     const order = await ctx.runMutation(internal.orders.createOrder, args);
+
+    if (order.invoiced) return { orderId: order.orderId, invoiced: true };
 
     let transaction;
     try {

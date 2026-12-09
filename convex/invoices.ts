@@ -1,7 +1,7 @@
 import { query, mutation, internalMutation } from "./_generated/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { getActorInfo, logAudit, requirePermission, verifyAnyPermission } from "./auth";
-import { computeInvoice, formatInvoiceNumber, generateInvoiceCode } from "./invoiceMath";
+import { computeInvoice, formatInvoiceNumber, generateInvoiceCode, normalizeCode } from "./invoiceMath";
 
 const DAY_MS = 86400000;
 const EDITABLE = ["open", "issued"];
@@ -29,6 +29,60 @@ export async function issueInvoice(ctx: any, invoice: any, now: number) {
     await ctx.db.patch(invoice._id, { status: "issued", ...patch });
 }
 
+function assertValidMaxItems(maxItems: number | undefined) {
+    if (maxItems !== undefined && (!Number.isInteger(maxItems) || maxItems < 1)) {
+        throw new Error("Max items must be a positive whole number.");
+    }
+}
+
+const CODE_INVALID = "This group order code isn't valid.";
+const CODE_CLOSED = "This group order is closed.";
+const CODE_LOCKED = "Too many attempts. Please try again later.";
+const MAX_CODE_FAILURES = 50;
+const ATTEMPT_WINDOW_MS = 60 * 60 * 1000;
+
+// Looks a code up and records failures against one global hourly counter (there is no
+// client IP in a mutation). Returns the error instead of throwing so a caller that
+// wants the failure count to persist can commit the write.
+async function lookupOpenInvoice(ctx: any, rawCode: string, now: number) {
+    const row = await ctx.db.query("invoiceCodeAttempts").first();
+    const windowActive = row && now - row.windowStart < ATTEMPT_WINDOW_MS;
+    if (windowActive && row.failures >= MAX_CODE_FAILURES) {
+        return { error: CODE_LOCKED } as const;
+    }
+
+    const invoice = await ctx.db
+        .query("invoices")
+        .withIndex("by_code", (q: any) => q.eq("code", normalizeCode(rawCode)))
+        .first();
+    let error: string | null = null;
+    if (!invoice) error = CODE_INVALID;
+    else if (invoice.status !== "open" || (invoice.closesAt !== undefined && invoice.closesAt < now)) error = CODE_CLOSED;
+    if (!error) return { invoice } as const;
+
+    if (!row) await ctx.db.insert("invoiceCodeAttempts", { windowStart: now, failures: 1 });
+    else if (windowActive) await ctx.db.patch(row._id, { failures: row.failures + 1 });
+    else await ctx.db.patch(row._id, { windowStart: now, failures: 1 });
+    return { error } as const;
+}
+
+// Throws the same errors as checkCode. The failure count is rolled back with the
+// thrown error, which is acceptable: the order is rejected anyway.
+export async function findOpenInvoiceByCode(ctx: any, rawCode: string, now: number) {
+    const res = await lookupOpenInvoice(ctx, rawCode, now);
+    if ("error" in res) throw new ConvexError(res.error);
+    return res.invoice;
+}
+
+export const checkCode = mutation({
+    args: { code: v.string() },
+    handler: async (ctx, args): Promise<{ entityName: string } | { error: string }> => {
+        const res = await lookupOpenInvoice(ctx, args.code, Date.now());
+        if ("error" in res) return { error: res.error };
+        return { entityName: res.invoice.entity.name };
+    },
+});
+
 async function loadOrders(ctx: any, invoiceId: any) {
     return await ctx.db.query("orders").withIndex("by_invoice", (q: any) => q.eq("invoiceId", invoiceId)).collect();
 }
@@ -49,6 +103,7 @@ export const create = mutation({
     },
     handler: async (ctx, args) => {
         await requirePermission(ctx, args.adminToken, "invoices");
+        assertValidMaxItems(args.maxItems);
         const entity = { ...args.entity, name: cleanEntityName(args.entity.name) };
         const now = Date.now();
 
@@ -113,6 +168,7 @@ export const update = mutation({
         const invoice = await ctx.db.get(args.id);
         if (!invoice) throw new Error("Invoice not found.");
         if (!EDITABLE.includes(invoice.status)) throw new Error(`A ${invoice.status} invoice can no longer be edited.`);
+        assertValidMaxItems(args.maxItems);
 
         const patch: Record<string, unknown> = {};
         if (args.entity) patch.entity = { ...args.entity, name: cleanEntityName(args.entity.name) };

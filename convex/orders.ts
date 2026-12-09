@@ -3,6 +3,7 @@ import { internal } from "./_generated/api";
 import { v, ConvexError } from "convex/values";
 import { verifyManagerToken, logAudit, requirePermission, verifyAnyPermission } from "./auth";
 import { getSessionUser } from "./customerSessions";
+import { findOpenInvoiceByCode, issueInvoice } from "./invoices";
 import {
   REFERRAL_PERCENT,
   assertValidQty,
@@ -96,6 +97,7 @@ export const checkoutArgs = {
   sessionToken: v.optional(v.string()),
   referralCode: v.optional(v.string()),
   couponApplied: v.optional(v.boolean()),
+  invoiceCode: v.optional(v.string()),
 };
 
 // Creates a "Pending Payment" order with every amount computed on the server, and
@@ -116,6 +118,9 @@ export const createOrder = internalMutation({
     }
     if (args.items.length === 0 || args.items.length > 50) {
       throw new ConvexError("Your cart is empty or too large.");
+    }
+    if (args.invoiceCode && (args.referralCode || args.couponApplied)) {
+      throw new ConvexError("Referral codes and coupons can't be used on a group order.");
     }
     if (args.referralCode && args.couponApplied) {
       throw new ConvexError("Cannot use both a referral code and a coupon on the same order.");
@@ -173,6 +178,18 @@ export const createOrder = internalMutation({
       };
     }));
 
+    // Group order: resolve the open invoice and enforce its item limit.
+    const groupInvoice = args.invoiceCode ? await findOpenInvoiceByCode(ctx, args.invoiceCode, Date.now()) : null;
+    const cartQty = priced.reduce((sum, p) => sum + p.stored.qty, 0);
+    let linkedQty = 0;
+    if (groupInvoice) {
+      const linked = await ctx.db.query("orders").withIndex("by_invoice", (q) => q.eq("invoiceId", groupInvoice._id)).collect();
+      linkedQty = linked.reduce((sum, o) => sum + o.items.reduce((s2, i) => s2 + i.qty, 0), 0);
+      if (groupInvoice.maxItems !== undefined && linkedQty + cartQty > groupInvoice.maxItems) {
+        throw new ConvexError("This group order is full.");
+      }
+    }
+
     // Buyer, referral and coupon checks. The buyer comes from the login session.
     let buyer = null;
     if (args.sessionToken) {
@@ -225,6 +242,29 @@ export const createOrder = internalMutation({
 
     const orderId = generateOrderId();
     const now = Date.now();
+    if (groupInvoice) {
+      await ctx.db.insert("orders", {
+        orderId,
+        customer: { name, phone, location },
+        items: priced.map((p) => p.stored),
+        subtotal: totals.subtotal,
+        logoFees: totals.logoFees,
+        deliveryFee: totals.deliveryFee,
+        total: totals.total,
+        paymentMethod: "invoice",
+        status: "Invoiced",
+        statusHistory: [{ status: "Invoiced", timestamp: now }],
+        createdAt: now,
+        referralTracked: false,
+        invoiceId: groupInvoice._id,
+        invoiceSource: "code",
+        ...(buyer ? { buyerUserId: buyer._id as string } : {}),
+      });
+      if (groupInvoice.maxItems !== undefined && linkedQty + cartQty === groupInvoice.maxItems) {
+        await issueInvoice(ctx, groupInvoice, now);
+      }
+      return { orderId, invoiced: true as const, customer: { name, phone }, total: totals.total, paymentLines: [] as { name: string; price: number; qty: number }[] };
+    }
     await ctx.db.insert("orders", {
       orderId,
       customer: { name, phone, location },
@@ -252,7 +292,7 @@ export const createOrder = internalMutation({
       ...(totals.couponDiscount > 0 ? [{ name: `Coupon Discount (-${couponPercent}%)`, price: -totals.couponDiscount, qty: 1 }] : []),
     ];
 
-    return { orderId, customer: { name, phone }, total: totals.total, paymentLines };
+    return { orderId, invoiced: false as const, customer: { name, phone }, total: totals.total, paymentLines };
   },
 });
 
@@ -489,11 +529,13 @@ export const getByOrderIdPublic = query({
       .withIndex("by_orderId", (q) => q.eq("orderId", args.orderId))
       .first();
     if (!order) return null;
+    const invoice = order.invoiceId ? await ctx.db.get(order.invoiceId) : null;
     return {
       orderId: order.orderId,
       status: order.status,
       total: order.total,
       createdAt: order.createdAt,
+      groupOrder: invoice ? { entityName: invoice.entity.name } : null,
     };
   },
 });
