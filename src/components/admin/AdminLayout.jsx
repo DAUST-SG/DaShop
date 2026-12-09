@@ -19,7 +19,8 @@ import {
     KeyRound,
     X,
     Eye,
-    EyeOff
+    EyeOff,
+    FileText,
 } from "lucide-react";
 import logo from "../../assets/logo.png";
 import Button from "../ui/Button";
@@ -115,7 +116,7 @@ function ChangePasswordModal({ adminToken, onClose }) {
 }
 
 export default function AdminLayout() {
-    const { isAdmin, logout, adminToken, adminRole, userName } = useAdmin();
+    const { isAdmin, logout, adminToken, adminRole, userName, hasPermission } = useAdmin();
     const isPartner = adminRole === "partner";
     const [isSidebarOpen, setIsSidebarOpen] = useState(false);
     const [showPasswordModal, setShowPasswordModal] = useState(false);
@@ -133,12 +134,15 @@ export default function AdminLayout() {
         { icon: Tag, label: "Bundles", path: "/admin/product-sets", managerOnly: true },
         { icon: Layers, label: "Collections", path: "/admin/collections", managerOnly: true },
         { icon: ShoppingBag, label: "Orders", path: "/admin/orders", managerOnly: false },
+        { icon: FileText, label: "Invoices", path: "/admin/invoices", managerOnly: false, permissions: ["invoices", "orders"] },
         { icon: Image, label: "Hero", path: "/admin/hero", managerOnly: true },
         { icon: FolderOpen, label: "Media", path: "/admin/media", managerOnly: true },
         { icon: Users, label: "Users", path: "/admin/users", managerOnly: true },
         { icon: ClipboardList, label: "Audit Log", path: "/admin/audit", managerOnly: true },
     ];
-    const menuItems = isPartner ? allMenuItems.filter(i => !i.managerOnly) : allMenuItems;
+    const menuItems = allMenuItems
+        .filter(i => !isPartner || !i.managerOnly)
+        .filter(i => !i.permissions || i.permissions.some(p => hasPermission(p)));
 
     return (
         <div className="flex h-screen bg-white overflow-hidden">
