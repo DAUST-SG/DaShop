@@ -2,7 +2,8 @@ import { query, mutation, internalMutation } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { ConvexError, v } from "convex/values";
 import { getActorInfo, logAudit, requirePermission, verifyAnyPermission } from "./auth";
-import { runPostPaymentHooks } from "./orders";
+import { checkoutItemValidator, generateOrderId, priceCheckoutItems, runPostPaymentHooks } from "./orders";
+import { computeTotals } from "./pricing";
 import { computeInvoice, formatInvoiceNumber, generateInvoiceCode, normalizeCode } from "./invoiceMath";
 
 const DAY_MS = 86400000;
@@ -303,6 +304,77 @@ export const linkOrders = mutation({
             await issueInvoice(ctx, invoice, now);
         }
         return { linked: orders.length };
+    },
+});
+
+// Adds items straight to an invoice (e.g. "+5 black hoodies, size M") without a member
+// placing an order. They are stored as one admin-created order on the invoice, priced on
+// the server like a checkout, so the invoice, packing slips and profit all include them.
+export const addItems = mutation({
+    args: {
+        adminToken: v.string(),
+        invoiceId: v.id("invoices"),
+        items: v.array(checkoutItemValidator),
+        label: v.optional(v.string()),
+    },
+    handler: async (ctx, args) => {
+        await requirePermission(ctx, args.adminToken, "invoices");
+        const invoice = await ctx.db.get(args.invoiceId);
+        if (!invoice) throw new ConvexError("Invoice not found.");
+        if (!EDITABLE.includes(invoice.status)) {
+            throw new ConvexError(`Items cannot be added to a ${invoice.status} invoice.`);
+        }
+        if (args.items.length === 0 || args.items.length > 50) {
+            throw new ConvexError("Add between 1 and 50 lines at a time.");
+        }
+        const label = args.label?.trim() || invoice.entity.name;
+        assertMaxLength(label, 100, "Label");
+
+        const priced = await priceCheckoutItems(ctx, args.items);
+        const addedQty = priced.reduce((sum, p) => sum + p.stored.qty, 0);
+        const linkedQty = countItems(await loadOrders(ctx, args.invoiceId));
+        if (invoice.maxItems !== undefined && linkedQty + addedQty > invoice.maxItems) {
+            throw new ConvexError(
+                `Adding ${addedQty} items would exceed the invoice's item limit of ${invoice.maxItems}. Raise the limit in the invoice settings first.`,
+            );
+        }
+
+        // Delivery for the group is charged through the invoice's adjustments, not per order.
+        const totals = computeTotals(
+            priced.map((p) => ({ name: p.stored.name, price: p.stored.price, qty: p.stored.qty, logoFeePerUnit: p.logoFeePerUnit })),
+            0,
+            0,
+            0,
+        );
+        const orderId = generateOrderId();
+        const now = Date.now();
+        await ctx.db.insert("orders", {
+            orderId,
+            customer: { name: label, phone: invoice.entity.phone ?? "", location: "Group order" },
+            items: priced.map((p) => p.stored),
+            subtotal: totals.subtotal,
+            logoFees: totals.logoFees,
+            deliveryFee: 0,
+            total: totals.total,
+            paymentMethod: "invoice",
+            status: "Invoiced",
+            statusHistory: [{ status: "Invoiced", timestamp: now }],
+            createdAt: now,
+            referralTracked: false,
+            invoiceId: invoice._id,
+            invoiceSource: "admin",
+        });
+        await logAudit(
+            ctx,
+            args.adminToken,
+            "invoice.add_items",
+            invoice.number,
+            priced.map((p) => `${p.stored.qty}x ${p.stored.name}`).join(", ").slice(0, 300),
+        );
+        if (invoice.status === "open" && invoice.maxItems !== undefined && linkedQty + addedQty === invoice.maxItems) {
+            await issueInvoice(ctx, invoice, now);
+        }
+        return { orderId, added: addedQty };
     },
 });
 

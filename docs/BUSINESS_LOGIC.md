@@ -176,7 +176,7 @@ Open -> Issued -> Paid
 - **Open**: the 6-character code (alphabet `ABCDEFGHJKMNPQRSTUVWXYZ23456789`) accepts orders. Closes automatically at `closesAt` (hourly cron and at checkout) or when `maxItems` is reached.
 - **Issued**: code dead; adjustments, entity details and due date (default issue date + 14 days) still editable; can be reopened.
 - **Paid**: read-only. Linked orders still `Invoiced` become `Paid`, post-payment hooks (referral/coupon) run, and `paidSnapshot` is stored.
-- **Cancelled**: read-only. Orders placed through the code become `Cancelled`; manually linked orders are restored to their `preInvoiceStatus`.
+- **Cancelled**: read-only. Orders placed through the code or added by an admin become `Cancelled`; manually linked orders are restored to their `preInvoiceStatus`.
 - Every action writes an audit log: `invoice.create|update|close|reopen|paid|cancel|add_order|remove_order`.
 
 ### Checkout and code lookup
@@ -198,6 +198,7 @@ Open -> Issued -> Paid
 - Linked orders cannot be set to Paid, Refunded or Pending Payment by hand, gifted, deleted, or cleared with `clearAllOrders`. `updateOrderItems` is blocked once the invoice is Paid.
 - No production before payment: linked orders cannot move to Processing/Shipped/Delivered until the invoice is Paid.
 - Manual linking only accepts Pending Payment, Expired and Failed orders.
+- Adding items directly (`invoices.addItems`, the "Add items" button on an open or issued invoice) creates one `Invoiced` order with `invoiceSource: "admin"`, named after the entity or the note given. Lines are priced on the server like a checkout (sale price + logo fees, no delivery: charge delivery as an adjustment). The item limit still applies; reaching it on an open invoice issues it. Removing that order from the invoice, or cancelling the invoice, cancels it.
 - Webhook: NabooPay `paid` for an invoiced order before the invoice is paid unlinks it and marks it Paid; after the invoice is paid it stays linked and logs `invoice.paid_twice` ("refund the member").
 
 ### PDF

@@ -61,6 +61,7 @@ describe('InvoiceDetail', () => {
     expect(screen.queryByRole('button', { name: /add adjustment/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /save adjustments/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /mark paid/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /add items/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /remove/i })).toBeNull();
     expect(screen.queryByText(/Profit/)).toBeNull();
   });
