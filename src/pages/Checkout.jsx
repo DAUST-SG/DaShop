@@ -9,6 +9,7 @@ import { useMutation, useAction, useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import { useAuth } from "../context/AuthContext.jsx";
 import { DELIVERY_LOCATIONS } from "../../convex/pricing";
+import { usePageTitle } from "../hooks/usePageTitle.js";
 
 const fmt = (n) => formatPrice(n);
 
@@ -16,6 +17,7 @@ const fmt = (n) => formatPrice(n);
 const locations = Object.entries(DELIVERY_LOCATIONS).map(([name, fee]) => ({ name, fee }));
 
 export default function Checkout() {
+  usePageTitle("Checkout");
   const { items, subtotal, totalSavings, logoFees } = useCart();
   const { session } = useAuth();
   const [loading, setLoading] = useState(false);

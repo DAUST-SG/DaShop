@@ -5,6 +5,7 @@ import { api } from "../../convex/_generated/api";
 import { useAuth } from "../context/AuthContext.jsx";
 import { Gift, Users, Tag, ArrowRight, Copy, Check } from "lucide-react";
 import Button from "../components/ui/Button";
+import { usePageTitle } from "../hooks/usePageTitle.js";
 
 const TIER_TABLE = [
   { referrals: 1, coupon: "12.5% off" },
@@ -37,6 +38,7 @@ const HOW_IT_WORKS = [
 ];
 
 export default function Referral() {
+  usePageTitle("Referrals");
   const [searchParams] = useSearchParams();
   const refCode = searchParams.get("ref") || "";
   const { session, isLoggedIn } = useAuth();

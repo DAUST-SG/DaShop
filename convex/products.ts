@@ -2,6 +2,13 @@ import { query, mutation } from "./_generated/server";
 import { v } from "convex/values";
 import { verifyManagerToken, logAudit, requirePermission, CONTENT_PERMISSIONS } from "./auth";
 
+// Buying (cost) prices are private: public queries never return them. Admin screens
+// read them through buyingPrices below.
+function withoutCost<T extends { buyingPrice?: unknown }>(product: T): Omit<T, "buyingPrice"> {
+    const { buyingPrice: _cost, ...rest } = product;
+    return rest;
+}
+
 declare const process: { env: Record<string, string | undefined> };
 
 async function resolveLogoImages(ctx: any, logoImages: any): Promise<any> {
@@ -58,7 +65,7 @@ export const list = query({
                 }));
             }
             return {
-                ...product,
+                ...withoutCost(product),
                 image: imageUrl,
                 logos,
                 logoImages,
@@ -101,7 +108,7 @@ export const getById = query({
             }));
         }
         return {
-            ...product,
+            ...withoutCost(product),
             image: imageUrl,
             logos,
             logoImages,
@@ -149,7 +156,6 @@ export const listProductSets = query({
                         productImage,
                         productPrice: product.price,
                         productEffectivePrice: effectivePrice,
-                        productBuyingPrice: product.buyingPrice,
                         colors: product.colors || [],
                         sizes: product.sizes || [],
                         logos: logos || [],
@@ -163,19 +169,12 @@ export const listProductSets = query({
                 (sum, item) => sum + (item?.productEffectivePrice || item?.productPrice || 0) * (item?.quantity || 1),
                 0
             );
-            const costOfGoods = validProducts.reduce(
-                (sum, item) => sum + (item?.productBuyingPrice ?? 0) * (item?.quantity || 1),
-                0
-            );
             return {
                 ...set,
                 image: imageUrl,
                 products: validProducts,
                 originalPrice,
                 savings: originalPrice - set.specialPrice,
-                costOfGoods,
-                netProfit: set.specialPrice - costOfGoods,
-                hasBuyingPrices: validProducts.some(p => p?.productBuyingPrice != null),
             };
         }));
         return results.filter(s => s !== null);
@@ -217,7 +216,6 @@ export const getProductSetById = query({
                     productImage,
                     productPrice: product.price,
                     productEffectivePrice: effectivePrice,
-                    productBuyingPrice: product.buyingPrice,
                     colors: product.colors || [],
                     sizes: product.sizes || [],
                     logos: logos || [],
@@ -230,20 +228,27 @@ export const getProductSetById = query({
             (sum, item) => sum + (item?.productEffectivePrice || item?.productPrice || 0) * (item?.quantity || 1),
             0
         );
-        const costOfGoods = validProducts.reduce(
-            (sum, item) => sum + (item?.productBuyingPrice ?? 0) * (item?.quantity || 1),
-            0
-        );
         return {
             ...productSet,
             image: imageUrl,
             products: validProducts,
             originalPrice,
             savings: originalPrice - productSet.specialPrice,
-            costOfGoods,
-            netProfit: productSet.specialPrice - costOfGoods,
-            hasBuyingPrices: validProducts.some(p => p?.productBuyingPrice != null),
         };
+    },
+});
+
+// Admin-only: product id -> buying price, for products that have one.
+export const buyingPrices = query({
+    args: { adminToken: v.string() },
+    handler: async (ctx, args) => {
+        await requirePermission(ctx, args.adminToken, "products", "product_sets", "dashboard", "orders");
+        const products = await ctx.db.query("products").collect();
+        const prices: Record<string, number> = {};
+        for (const p of products) {
+            if (p.buyingPrice != null) prices[p._id] = p.buyingPrice;
+        }
+        return prices;
     },
 });
 

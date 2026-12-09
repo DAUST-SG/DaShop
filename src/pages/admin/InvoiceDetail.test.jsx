@@ -92,6 +92,18 @@ describe('InvoiceDetail', () => {
     confirm.mockRestore();
   });
 
+  it('shows no group code or copy button when the server withholds the code', () => {
+    useAdmin.mockReturnValue({ adminToken: 't', hasPermission: (p) => p === 'orders' });
+    const data = payload(false, null);
+    const { code: _code, ...withoutCode } = data.invoice;
+    data.invoice = withoutCode;
+    useQuery.mockReturnValue(data);
+    renderPage();
+    expect(screen.queryByText('Group code')).toBeNull();
+    expect(screen.queryByRole('button', { name: /copy/i })).toBeNull();
+    expect(screen.getByText(/accepting orders/i)).toBeInTheDocument();
+  });
+
   it('shows invoice details read-only without inputs for an orders-only admin', () => {
     useAdmin.mockReturnValue({ adminToken: 't', hasPermission: (p) => p === 'orders' });
     const data = payload(false, null);

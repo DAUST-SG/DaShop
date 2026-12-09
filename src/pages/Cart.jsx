@@ -4,8 +4,10 @@ import { useCart } from "../context/CartContext.jsx";
 import { Trash2, ShoppingBag, ArrowRight, Package, Tag, ChevronUp } from "lucide-react";
 import { formatPrice } from "../utils/format.js";
 import Button from "../components/ui/Button";
+import { usePageTitle } from "../hooks/usePageTitle.js";
 
 export default function Cart() {
+  usePageTitle("Your Bag");
   const { items, removeItem, setQty, count, subtotal, totalSavings, logoFees, total } = useCart();
   const [summaryOpen, setSummaryOpen] = useState(false);
 
@@ -15,12 +17,12 @@ export default function Cart() {
 
   if (items.length === 0) {
     return (
-      <main className="max-w-7xl mx-auto px-4 py-32 text-center animate-in fade-in duration-700">
-        <div className="inline-flex items-center justify-center w-32 h-32 rounded-full bg-gray-50 mb-10">
-          <ShoppingBag className="h-16 w-16 text-gray-200" />
+      <main className="max-w-7xl mx-auto px-4 py-16 sm:py-28 text-center animate-in fade-in duration-700">
+        <div className="inline-flex items-center justify-center w-24 h-24 sm:w-32 sm:h-32 rounded-full bg-gray-50 mb-8 sm:mb-10">
+          <ShoppingBag className="h-12 w-12 sm:h-16 sm:w-16 text-gray-300" />
         </div>
         <h1 className="text-[var(--text-4xl)] font-black text-brand-navy tracking-tighter mb-4">Your Bag is Empty</h1>
-        <p className="text-gray-500 mb-12 max-w-md mx-auto text-lg">Items stay in your bag for a limited time. Don't let your favorites slip away!</p>
+        <p className="text-gray-500 mb-10 sm:mb-12 max-w-md mx-auto text-base sm:text-lg">Browse hoodies, tees and more from the Life at DAUST collection.</p>
         <Link to="/shop">
           <Button variant="primary" size="lg" className="rounded-full shadow-xl">
             Discover What's New

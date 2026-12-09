@@ -6,8 +6,10 @@ import { api } from "../../convex/_generated/api";
 import { useAuth } from "../context/AuthContext.jsx";
 import Button from "../components/ui/Button";
 import logo from "../assets/logo.png";
+import { usePageTitle } from "../hooks/usePageTitle.js";
 
 export default function Signup() {
+  usePageTitle("Create account");
   const { login, isLoggedIn } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -72,7 +74,7 @@ export default function Signup() {
       <div className="relative z-10 w-full max-w-[420px] animate-fade-in-up">
         <div className="text-center mb-10">
           <Link to="/">
-            <img src={logo} alt="Life at DAUST" className="h-[80px] w-auto mx-auto mb-8 drop-shadow-2xl" />
+            <img src={logo} alt="Life at DAUST" className="h-20 w-auto mx-auto mb-8 drop-shadow-2xl" />
           </Link>
           <h1 className="text-3xl font-black text-white tracking-tight mb-2">Create your account</h1>
           <p className="text-gray-400 text-sm">Join and get your unique referral code instantly</p>

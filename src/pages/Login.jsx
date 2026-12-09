@@ -6,8 +6,10 @@ import { api } from "../../convex/_generated/api";
 import { useAuth } from "../context/AuthContext.jsx";
 import Button from "../components/ui/Button";
 import logo from "../assets/logo.png";
+import { usePageTitle } from "../hooks/usePageTitle.js";
 
 export default function Login() {
+  usePageTitle("Sign in");
   const { login, isLoggedIn } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
@@ -49,7 +51,7 @@ export default function Login() {
       <div className="relative z-10 w-full max-w-[420px] animate-fade-in-up">
         <div className="text-center mb-10">
           <Link to="/">
-            <img src={logo} alt="Life at DAUST" className="h-[80px] w-auto mx-auto mb-8 drop-shadow-2xl" />
+            <img src={logo} alt="Life at DAUST" className="h-20 w-auto mx-auto mb-8 drop-shadow-2xl" />
           </Link>
           <h1 className="text-3xl font-black text-white tracking-tight mb-2">Welcome back</h1>
           <p className="text-gray-400 text-sm">Sign in to access your account & referral dashboard</p>

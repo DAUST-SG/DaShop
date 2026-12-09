@@ -1,12 +1,11 @@
 import React from "react";
 import { Link } from "react-router-dom";
-import { Instagram, Twitter, Facebook } from "lucide-react";
+import { Instagram } from "lucide-react";
 import logo from "../assets/logo.png";
 
 const SHOP_LINKS = [
   { label: "All Products", to: "/shop" },
-  { label: "New Arrivals", to: "/shop" },
-  { label: "Best Sellers", to: "/shop" },
+  { label: "New Arrivals", to: "/shop?sort=newest" },
 ];
 
 const COMPANY_LINKS = [
@@ -14,23 +13,31 @@ const COMPANY_LINKS = [
 ];
 
 const SUPPORT_LINKS = [
-  { label: "Shipping & Returns", href: "#" },
-  { label: "Size Guide", href: "#" },
+  { label: "My Account", to: "/account" },
+  { label: "Message us on Instagram", href: "https://www.instagram.com/life_at_daust/", external: true },
 ];
+
+function TikTokIcon({ size = 18, className = "" }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
+      <path d="M16.6 5.82A4.28 4.28 0 0 1 15.54 3h-3.09v12.4a2.59 2.59 0 0 1-2.59 2.5c-1.42 0-2.6-1.16-2.6-2.6 0-1.72 1.66-3.01 3.37-2.48V9.66c-3.45-.46-6.47 2.22-6.47 5.64 0 3.33 2.76 5.7 5.69 5.7 3.14 0 5.69-2.55 5.69-5.7V9.01a7.35 7.35 0 0 0 4.3 1.38V7.3s-1.88.09-3.24-1.48z" />
+    </svg>
+  );
+}
 
 const SOCIALS = [
   { Icon: Instagram, label: "Instagram", href: "https://www.instagram.com/life_at_daust/" },
-  { label: "TikTok", href: "https://www.tiktok.com/@life_at_daust" }, // Custom icon handle
+  { Icon: TikTokIcon, label: "TikTok", href: "https://www.tiktok.com/@life_at_daust" },
 ];
 
-function FooterLink({ label, to, href }) {
+function FooterLink({ label, to, href, external }) {
   const cls = "text-white/45 hover:text-white text-sm font-[500] transition-colors duration-300";
   return (
     <li>
       {to ? (
         <Link to={to} className={cls}>{label}</Link>
       ) : (
-        <a href={href} className={cls}>{label}</a>
+        <a href={href} className={cls} {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}>{label}</a>
       )}
     </li>
   );
@@ -61,9 +68,9 @@ export default function Footer() {
       <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
 
         {/* Brand header row */}
-        <div className="py-10 sm:py-14 border-b border-white/5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
+        <div className="py-8 sm:py-10 border-b border-white/5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
           <div className="flex items-center gap-4">
-            <img src={logo} alt="Life at DAUST" className="h-[120px] w-auto object-contain flex-shrink-0" />
+            <img src={logo} alt="Life at DAUST" className="h-16 sm:h-20 w-auto object-contain flex-shrink-0" />
           </div>
           <p className="text-white/35 text-sm leading-relaxed max-w-xs">
             Campus apparel and essentials made for and by the DAUST community.
@@ -82,16 +89,16 @@ export default function Footer() {
               Connect
             </h4>
             <div className="flex gap-2.5">
-              {SOCIALS.map(({ Icon, label, href }) => (
+              {SOCIALS.map((social) => (
                 <a
-                  key={label}
-                  href={href}
+                  key={social.label}
+                  href={social.href}
                   target="_blank"
                   rel="noopener noreferrer"
-                  aria-label={label}
+                  aria-label={social.label}
                   className="w-10 h-10 rounded-xl bg-white/5 hover:bg-brand-orange/15 hover:text-brand-orange text-white/40 flex items-center justify-center transition-all duration-300 group"
                 >
-                  {Icon ? <Icon size={18} className="group-hover:scale-110 transition-transform" /> : <span className="text-[9px] font-[900] tracking-tighter">TT</span>}
+                  <social.Icon size={18} className="group-hover:scale-110 transition-transform" />
                 </a>
               ))}
             </div>
@@ -103,13 +110,6 @@ export default function Footer() {
           <p className="text-white/30 text-xs font-medium">
             &copy; {new Date().getFullYear()} Life at DAUST Store. Handcrafted with pride in Dakar.
           </p>
-          <div className="flex gap-5">
-            {["Privacy Policy", "Terms of Service", "Cookie Policy"].map(l => (
-              <a key={l} href="#" className="text-white/20 hover:text-white/50 text-xs font-[500] transition-colors">
-                {l}
-              </a>
-            ))}
-          </div>
         </div>
       </div>
     </footer>

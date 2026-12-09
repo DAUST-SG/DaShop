@@ -389,6 +389,8 @@ export const list = query({
     args: { adminToken: v.string() },
     handler: async (ctx, args) => {
         await requirePermission(ctx, args.adminToken, "invoices", "orders");
+        // The group code is only for people who manage invoices (Uniwear can view, not share).
+        const showCode = await verifyAnyPermission(ctx, args.adminToken, ["invoices"]);
         const invoices = await ctx.db.query("invoices").order("desc").collect();
         return await Promise.all(invoices.map(async (inv) => {
             const orders = await loadOrders(ctx, inv._id);
@@ -398,7 +400,7 @@ export const list = query({
                 number: inv.number,
                 entity: inv.entity,
                 status: inv.status,
-                code: inv.code,
+                ...(showCode ? { code: inv.code } : {}),
                 createdAt: inv.createdAt,
                 orderCount: orders.length,
                 itemCount: summary.itemCount,
@@ -457,7 +459,8 @@ export const get = query({
                 }
             }
         }
-        return { invoice, orders, summary, costLines, canEdit };
+        const { code: _code, ...rest } = invoice;
+        return { invoice: hasInvoices ? invoice : rest, orders, summary, costLines, canEdit };
     },
 });
 

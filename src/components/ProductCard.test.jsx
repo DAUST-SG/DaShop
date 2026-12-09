@@ -44,10 +44,10 @@ describe('ProductCard Component', () => {
         expect(links[0]).toHaveAttribute('href', '/product/prod_1');
     });
 
-    it('displays rating', () => {
+    it('does not show a star rating (the store has no real reviews)', () => {
         renderWithProviders(<ProductCard product={mockProduct} />);
 
-        expect(screen.getByText('4.5')).toBeInTheDocument();
+        expect(screen.queryByText('4.5')).not.toBeInTheDocument();
     });
 
     it('shows Quick Add for products without specs', () => {

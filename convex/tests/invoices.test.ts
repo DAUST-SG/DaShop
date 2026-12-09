@@ -33,6 +33,23 @@ describe("invoices lifecycle", () => {
         expect(got!.canEdit).toBe(false);
     });
 
+    it("the group code is only returned to admins with the invoices permission", async () => {
+        const t = setup();
+        const full = await makeAdmin(t, ["invoices"]);
+        const ordersOnly = await makeAdmin(t, ["orders"]);
+        const { id, code } = await t.mutation(api.invoices.create, { adminToken: full, entity });
+
+        const [mine] = await t.query(api.invoices.list, { adminToken: full });
+        expect(mine.code).toBe(code);
+        expect((await t.query(api.invoices.get, { adminToken: full, id }))!.invoice.code).toBe(code);
+
+        const [theirs] = await t.query(api.invoices.list, { adminToken: ordersOnly });
+        expect(theirs).not.toHaveProperty("code");
+        const got = await t.query(api.invoices.get, { adminToken: ordersOnly, id });
+        expect(got!.invoice).not.toHaveProperty("code");
+        expect(JSON.stringify(got)).not.toContain(code);
+    });
+
     it("close sets issuedAt and a 14-day default due date; reopen returns to open", async () => {
         const t = setup();
         const adminToken = await makeAdmin(t, ["invoices"]);

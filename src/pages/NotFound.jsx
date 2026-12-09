@@ -2,8 +2,10 @@ import React from "react";
 import { Link } from "react-router-dom";
 import { MoveLeft, HelpCircle } from "lucide-react";
 import Button from "../components/ui/Button";
+import { usePageTitle } from "../hooks/usePageTitle.js";
 
 export default function NotFound() {
+  usePageTitle("Page not found");
   return (
     <main className="min-h-[80vh] flex items-center justify-center px-4 bg-white overflow-hidden relative">
       {/* Decorative background element */}

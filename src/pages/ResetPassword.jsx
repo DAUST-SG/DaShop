@@ -5,8 +5,10 @@ import { useMutation } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import Button from "../components/ui/Button";
 import logo from "../assets/logo.png";
+import { usePageTitle } from "../hooks/usePageTitle.js";
 
 export default function ResetPassword() {
+  usePageTitle("Reset password");
   const [searchParams] = useSearchParams();
   const token = searchParams.get("token") || "";
   const navigate = useNavigate();
@@ -80,7 +82,7 @@ export default function ResetPassword() {
       <div className="relative z-10 w-full max-w-[420px] animate-fade-in-up">
         <div className="text-center mb-10">
           <Link to="/">
-            <img src={logo} alt="Life at DAUST" className="h-[80px] w-auto mx-auto mb-8 drop-shadow-2xl" />
+            <img src={logo} alt="Life at DAUST" className="h-20 w-auto mx-auto mb-8 drop-shadow-2xl" />
           </Link>
           <h1 className="text-3xl font-black text-white tracking-tight mb-2">
             {success ? "Password updated" : "Choose a new password"}

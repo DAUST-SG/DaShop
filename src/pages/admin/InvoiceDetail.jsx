@@ -133,13 +133,17 @@ export default function InvoiceDetail() {
             )}
 
             <div className={`${card} flex flex-wrap items-center gap-4`}>
-                <div>
-                    <p className="text-[10px] font-black uppercase tracking-widest text-gray-400">Group code</p>
-                    <p className="font-mono text-4xl font-black tracking-[0.3em] text-brand-navy">{invoice.code}</p>
-                </div>
-                <button type="button" onClick={copyCode} className={`${btn} border border-gray-200 inline-flex items-center gap-2`}>
-                    {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? "Copied" : "Copy"}
-                </button>
+                {invoice.code && (
+                    <>
+                        <div>
+                            <p className="text-[10px] font-black uppercase tracking-widest text-gray-400">Group code</p>
+                            <p className="font-mono text-4xl font-black tracking-[0.3em] text-brand-navy">{invoice.code}</p>
+                        </div>
+                        <button type="button" onClick={copyCode} className={`${btn} border border-gray-200 inline-flex items-center gap-2`}>
+                            {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? "Copied" : "Copy"}
+                        </button>
+                    </>
+                )}
                 <span className={`px-3 py-1 rounded-full text-[11px] font-black uppercase tracking-widest ${isOpen ? "bg-green-100 text-green-700" : "bg-gray-200 text-gray-600"}`}>
                     {isOpen ? "Accepting orders" : "Closed"}
                 </span>

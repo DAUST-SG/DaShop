@@ -6,13 +6,26 @@ import Button from "../../components/ui/Button";
 import { formatPrice } from "../../utils/format";
 import ProductSetForm from "./ProductSetForm";
 import { useAdmin } from "../../context/AdminContext";
+import { useBuyingPrices } from "../../hooks/useBuyingPrices";
 
 export default function ProductSets() {
     const { adminToken } = useAdmin();
     const [showForm, setShowForm] = useState(false);
     const [editingSet, setEditingSet] = useState(null);
 
-    const productSets = useQuery(api.products.listProductSets) || [];
+    const buyingPrices = useBuyingPrices();
+    const rawSets = useQuery(api.products.listProductSets);
+    const productSets = (rawSets || []).map((set) => {
+        const parts = set.products || [];
+        const costs = parts.map((p) => buyingPrices?.[p.productId]);
+        const costOfGoods = costs.reduce((sum, c, i) => sum + (c ?? 0) * (parts[i].quantity || 1), 0);
+        return {
+            ...set,
+            costOfGoods,
+            netProfit: set.specialPrice - costOfGoods,
+            hasBuyingPrices: costs.some((c) => c != null),
+        };
+    });
     const removeProductSet = useMutation(api.products.removeProductSet);
     const toggleProductSet = useMutation(api.products.updateProductSet);
 

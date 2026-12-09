@@ -1,5 +1,5 @@
 import { mutation, query, internalQuery, internalMutation } from "./_generated/server";
-import { v } from "convex/values";
+import { v, ConvexError } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 
 declare const process: { env: Record<string, string | undefined> };
@@ -103,9 +103,6 @@ export const login = mutation({
         // Mode 1: Email + password login
         if (args.email) {
             const email = args.email.trim().toLowerCase();
-            if (!email.endsWith("@mydaust.org")) {
-                throw new Error("Only @mydaust.org email addresses are allowed.");
-            }
 
             const user = await ctx.db
                 .query("adminUsers")
@@ -283,6 +280,11 @@ export const checkManager = internalQuery({
     handler: async (ctx, args) => verifyManagerToken(ctx, args.token),
 });
 
+// Any email domain is accepted for admin accounts; only the shape is checked.
+export function isValidEmail(email: string): boolean {
+    return email.length <= 200 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
 function assertKnownPermissions(perms: string[]) {
     const unknown = perms.filter((p) => !(ALL_PERMISSIONS as readonly string[]).includes(p));
     if (unknown.length) throw new Error(`Unknown permission(s): ${unknown.join(", ")}`);
@@ -354,8 +356,8 @@ export const createAdminUser = mutation({
         if (!hasAccess) throw new Error("Unauthorized - requires 'users' permission");
 
         const email = args.email.trim().toLowerCase();
-        if (!email.endsWith("@mydaust.org")) {
-            throw new Error("Only @mydaust.org email addresses are allowed.");
+        if (!isValidEmail(email)) {
+            throw new ConvexError("Please enter a valid email address.");
         }
 
         const existing = await ctx.db.query("adminUsers").withIndex("by_email", (q) => q.eq("email", email)).first();

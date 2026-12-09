@@ -90,9 +90,8 @@ function UserFormModal({ user, onClose, adminToken }) {
                     <div>
                         <label className="block text-xs font-bold text-gray-400 uppercase tracking-wider mb-1">Email</label>
                         <input value={email} onChange={(e) => setEmail(e.target.value)} required disabled={isEdit}
-                            type="email" placeholder="user@mydaust.org"
+                            type="email" placeholder="name@example.com"
                             className="w-full bg-brand-navy border border-gray-800 rounded-xl px-4 py-3 text-white placeholder-gray-600 focus:border-brand-orange/50 outline-none disabled:opacity-50" />
-                        {!isEdit && <p className="text-[10px] text-gray-600 mt-1">Only @mydaust.org emails allowed</p>}
                     </div>
 
                     <div>

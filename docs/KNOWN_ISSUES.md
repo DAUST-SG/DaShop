@@ -64,7 +64,7 @@ Full RBAC system with 9 granular permissions (dashboard, products, product_sets,
 
 ### ~~10. Password stored in environment variable (plaintext)~~ — FIXED
 
-Admin users now authenticate with individual `@mydaust.org` email accounts and PBKDF2-hashed passwords stored in the `adminUsers` table. Legacy env var passwords kept only as a bootstrap fallback for creating the first user account.
+Admin users now authenticate with individual email accounts (any email domain) and PBKDF2-hashed passwords stored in the `adminUsers` table. Legacy env var passwords kept only as a bootstrap fallback for creating the first user account.
 
 ---
 
