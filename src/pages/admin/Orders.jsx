@@ -31,6 +31,7 @@ import {
 import LoadingSpinner from "../../components/ui/LoadingSpinner";
 import { formatPrice } from "../../utils/format.js";
 import { useAdmin } from "../../context/AdminContext";
+import { useBuyingPrices } from "../../hooks/useBuyingPrices";
 import { buildPackingSlipHtml } from "../../utils/packingSlip.js";
 import { Link } from "react-router-dom";
 
@@ -38,10 +39,10 @@ const ITEMS_PER_PAGE = 15;
 
 export default function AdminOrders() {
     const { adminToken, adminRole, hasPermission } = useAdmin();
+    const buyingPrices = useBuyingPrices() || {};
     const canInvoice = !!hasPermission?.("invoices");
     const isPartner = adminRole === "partner";
     const orders = useQuery(api.orders.list, adminToken ? { adminToken } : "skip");
-    const products = useQuery(api.products.list) || [];
     const invoiceList = useQuery(api.invoices.list, adminToken ? { adminToken } : "skip");
     const linkOrdersMutation = useMutation(api.invoices.linkOrders);
     const invoiceMap = useMemo(
@@ -103,22 +104,16 @@ export default function AdminOrders() {
     const paginatedOrders = filteredOrders.slice((currentPage - 1) * ITEMS_PER_PAGE, currentPage * ITEMS_PER_PAGE);
 
     const exportCSV = () => {
-        const productMap = {};
-        for (const p of products) {
-            productMap[p._id] = p;
-        }
         const headers = ["Order ID", "Date", "Customer Name", "Phone", "Location", "Payment Method", "Status", "Item", "Qty", "Unit Price", "Buying Price", "Color", "Size", "Hoodie Type", "Crop Top", "Front Logo", "Back Logo", "Side Logo", "Subtotal", "Buying Subtotal", "Delivery Fee", "Discount", "Total", "Profit"];
         const rows = filteredOrders.flatMap(o => {
             let buyingSubtotal = 0;
             o.items.forEach(item => {
-                const prod = item.productId ? productMap[item.productId] : null;
-                const buyingPrice = prod?.buyingPrice ?? 0;
+                const buyingPrice = (item.productId && buyingPrices[item.productId]) ?? 0;
                 buyingSubtotal += buyingPrice * item.qty;
             });
             const profit = (o.total || 0) - buyingSubtotal;
             return o.items.map((item, idx) => {
-                const prod = item.productId ? productMap[item.productId] : null;
-                const buyingPrice = prod?.buyingPrice ?? "";
+                const buyingPrice = (item.productId && buyingPrices[item.productId]) ?? "";
                 return [
                     idx === 0 ? o.orderId : "",
                     idx === 0 ? new Date(o.createdAt).toLocaleDateString() : "",

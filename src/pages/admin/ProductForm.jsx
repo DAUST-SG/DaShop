@@ -5,6 +5,7 @@ import { X, Save, Trash2, Image as ImageIcon, AlertCircle, Plus, FolderOpen, Upl
 import Button from "../../components/ui/Button";
 import { optimizeImage, createPreviewUrl, revokePreviewUrl } from "../../utils/imageOptimizer";
 import { useAdmin } from "../../context/AdminContext";
+import { useBuyingPrices } from "../../hooks/useBuyingPrices";
 import MediaLibrary from "../../components/admin/MediaLibrary";
 
 function Section({ title, defaultOpen = false, children }) {
@@ -73,6 +74,8 @@ export default function AdminProductForm({ product, onSave, onCancel }) {
     const updateProduct = useMutation(api.products.updateProduct);
     const collections = useQuery(api.collections.list);
     const allProducts = useQuery(api.products.list);
+    const buyingPrices = useBuyingPrices();
+    const buyingInitForId = useRef(null);
 
     const [importSourceId, setImportSourceId] = useState("");
     const [importOpen, setImportOpen] = useState(false);
@@ -98,7 +101,7 @@ export default function AdminProductForm({ product, onSave, onCancel }) {
                 shippingTimeline: product.shippingTimeline || "",
                 hoodieTypes: product.hoodieTypes || [],
                 hasCropTopOption: product.hasCropTopOption || false,
-                buyingPrice: product.buyingPrice?.toString() || "",
+                buyingPrice: "", // filled in by the cost-price effect below
                 salePrice: product.salePrice?.toString() || "",
             });
             setColorImages(product.logoImagesRaw || null);
@@ -108,6 +111,15 @@ export default function AdminProductForm({ product, onSave, onCancel }) {
             setLogoCombinationsDisplay(product.logoCombinations || []);
         }
     }, [product]);
+
+    // Cost prices load separately (public product data never includes them). Runs after
+    // the form is initialised for a product, once per product.
+    useEffect(() => {
+        if (!product || !buyingPrices || buyingInitForId.current === product._id) return;
+        buyingInitForId.current = product._id;
+        const cost = buyingPrices[product._id];
+        setFormData((prev) => ({ ...prev, buyingPrice: cost != null ? String(cost) : "" }));
+    }, [product, buyingPrices]);
 
     useEffect(() => {
         return () => {

@@ -19,11 +19,13 @@ import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 
 import { formatPrice } from "../../utils/format.js";
 import LoadingSpinner from "../../components/ui/LoadingSpinner";
 import { useAdmin } from "../../context/AdminContext";
+import { useBuyingPrices } from "../../hooks/useBuyingPrices";
 import { isRevenueOrder, invoiceAdjustmentsInRange } from "../../utils/revenue.js";
 
 export default function AdminDashboard() {
     const { adminToken, hasPermission } = useAdmin();
     const products = useQuery(api.products.list);
+    const buyingPrices = useBuyingPrices();
     const orders = useQuery(api.orders.list, adminToken ? { adminToken } : "skip");
 
     const canSeeInvoices = !!adminToken && (hasPermission ? hasPermission("dashboard") : true);
@@ -67,9 +69,10 @@ export default function AdminDashboard() {
         const buyingById = {};
         const buyingByName = {};
         for (const p of products) {
-            if (p.buyingPrice != null) {
-                buyingById[p._id] = p.buyingPrice;
-                buyingByName[p.name.toLowerCase()] = p.buyingPrice;
+            const cost = buyingPrices?.[p._id];
+            if (cost != null) {
+                buyingById[p._id] = cost;
+                buyingByName[p.name.toLowerCase()] = cost;
             }
         }
 
@@ -95,7 +98,7 @@ export default function AdminDashboard() {
         const totalProfit = totalRevenue - totalCost;
         const margin = totalRevenue > 0 ? Math.round((totalProfit / totalRevenue) * 100) : 0;
         return { totalProfit, totalCost, totalRevenue, margin };
-    }, [products, ordersData, unpaidSet, invoiceAdjustments]);
+    }, [products, buyingPrices, ordersData, unpaidSet, invoiceAdjustments]);
 
     const stats = useMemo(() => {
         if (!products) return [];
