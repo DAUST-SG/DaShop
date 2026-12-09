@@ -30,14 +30,28 @@ import {
 import LoadingSpinner from "../../components/ui/LoadingSpinner";
 import { formatPrice } from "../../utils/format.js";
 import { useAdmin } from "../../context/AdminContext";
+import { buildPackingSlipHtml } from "../../utils/packingSlip.js";
+import { Link } from "react-router-dom";
 
 const ITEMS_PER_PAGE = 15;
 
 export default function AdminOrders() {
-    const { adminToken, adminRole } = useAdmin();
+    const { adminToken, adminRole, hasPermission } = useAdmin();
+    const canInvoice = !!hasPermission?.("invoices");
     const isPartner = adminRole === "partner";
     const orders = useQuery(api.orders.list, adminToken ? { adminToken } : "skip");
     const products = useQuery(api.products.list) || [];
+    const invoiceList = useQuery(api.invoices.list, adminToken && !isPartner ? { adminToken } : "skip");
+    const linkOrdersMutation = useMutation(api.invoices.linkOrders);
+    const invoiceMap = useMemo(
+        () => new Map((invoiceList || []).map(i => [i._id, { number: i.number, status: i.status }])),
+        [invoiceList]
+    );
+    const openInvoices = (invoiceList || []).filter(i => i.status === "open");
+    const [showInvoicePicker, setShowInvoicePicker] = useState(false);
+    const [pickedInvoiceId, setPickedInvoiceId] = useState("");
+    const [invoiceError, setInvoiceError] = useState("");
+    const [isLinking, setIsLinking] = useState(false);
     const updateStatus = useMutation(api.orders.updateStatus);
     const bulkUpdateStatusMutation = useMutation(api.orders.bulkUpdateStatus);
     const checkNabooStatus = useAction(api.naboopay.getTransaction);
@@ -61,11 +75,14 @@ export default function AdminOrders() {
     const isLoading = orders === undefined;
 
     const selectedOrder = orders?.find((o) => o._id === selectedOrderId) ?? null;
+    const isLinked = !!selectedOrder?.invoiceId;
+    const invoiceInfo = isLinked ? invoiceMap.get(selectedOrder.invoiceId) : undefined;
+    const unpaidLinked = isLinked && invoiceInfo?.status !== "paid";
 
-    const PARTNER_STATUSES = ["Paid", "Processing", "Shipped", "Delivered"];
+    const PARTNER_STATUSES = ["Invoiced", "Paid", "Processing", "Shipped", "Delivered"];
     const ALL_STATUSES = isPartner
         ? ["All", ...PARTNER_STATUSES]
-        : ["All", "Pending Verification", "Pending Payment", "Paid", "Processing", "Shipped", "Delivered", "Cancelled", "Refunded"];
+        : ["All", "Pending Verification", "Pending Payment", "Invoiced", "Paid", "Processing", "Shipped", "Delivered", "Cancelled", "Refunded"];
 
     const filteredOrders = useMemo(() => {
         if (!orders) return [];
@@ -170,44 +187,25 @@ export default function AdminOrders() {
         }
     };
 
+    const handleLinkOrders = async () => {
+        if (!pickedInvoiceId || selectedIds.size === 0) return;
+        setIsLinking(true);
+        setInvoiceError("");
+        try {
+            await linkOrdersMutation({ adminToken, invoiceId: pickedInvoiceId, orderIds: [...selectedIds] });
+            setSelectedIds(new Set());
+            setPickedInvoiceId("");
+            setShowInvoicePicker(false);
+        } catch (err) {
+            setInvoiceError(err?.data || err?.message || "Failed to add orders to invoice.");
+        } finally {
+            setIsLinking(false);
+        }
+    };
+
     const printPackingSlip = (order) => {
         const w = window.open("", "_blank", "width=700,height=900");
-        w.document.write(`<!DOCTYPE html><html><head><title>Packing Slip - ${order.orderId}</title>
-<style>
-  body{font-family:Arial,sans-serif;padding:40px;color:#0A192F;max-width:600px;margin:0 auto}
-  h1{font-size:22px;margin-bottom:4px}
-  .meta{font-size:12px;color:#888;margin-bottom:24px}
-  .section{font-size:10px;font-weight:bold;text-transform:uppercase;letter-spacing:.15em;color:#aaa;margin:20px 0 8px}
-  .customer{background:#f9f9f9;padding:14px 18px;border-radius:8px;font-size:13px;line-height:2}
-  table{width:100%;border-collapse:collapse;margin-bottom:16px}
-  th{background:#0A192F;color:#fff;padding:7px 10px;text-align:left;font-size:10px;text-transform:uppercase;letter-spacing:.1em}
-  td{padding:8px 10px;border-bottom:1px solid #eee;font-size:13px}
-  .totals td{padding:6px 10px}
-  .grand td{font-size:15px;font-weight:900;border-top:2px solid #0A192F;padding-top:10px}
-  .footer{margin-top:40px;text-align:center;font-size:10px;color:#ccc}
-  .status{display:inline-block;padding:3px 10px;border-radius:20px;font-size:10px;font-weight:bold;background:#f3f4f6}
-</style></head><body>
-<h1>Life at DAUST &mdash; Packing Slip</h1>
-<div class="meta">Order <strong>${order.orderId}</strong> &nbsp;·&nbsp; ${new Date(order.createdAt).toLocaleString()} &nbsp;·&nbsp; <span class="status">${order.status}</span></div>
-<div class="section">Customer</div>
-<div class="customer"><strong>${order.customer.name}</strong><br>📞 ${order.customer.phone}<br>📍 ${order.customer.location}</div>
-<div class="section">Items</div>
-<table><thead><tr><th>Item</th><th>Details</th><th>Qty</th><th>Price</th></tr></thead><tbody>
-${order.items.map(item => `<tr>
-  <td>${item.isProductSet ? "<strong style='color:#FF6B00'>[Bundle]</strong> " : ""}${item.name}</td>
-  <td style="color:#999;font-size:11px">${[item.size ? `Size: ${item.size}` : "", item.color ? `Color: ${item.color}` : "", item.hoodieType ? `Type: ${item.hoodieType}` : "", item.isCropTop ? "Crop Top" : "", item.frontLogo ? `Front: ${item.frontLogo}` : ""].filter(Boolean).join(" · ") || "—"}${item.isProductSet && item.setProducts?.length ? "<br>" + item.setProducts.map(sp => `<span style="color:#666;font-size:10px">&nbsp;&nbsp;${sp.quantity}x ${sp.productName}${sp.color ? " · " + sp.color : ""}${sp.size ? " · " + sp.size : ""}</span>`).join("<br>") : ""}</td>
-  <td>${item.qty}</td>
-  <td>${((item.price || 0) * (item.qty || 1)).toLocaleString()} CFA</td>
-</tr>`).join("")}
-</tbody></table>
-<table class="totals"><tbody>
-  <tr><td>Subtotal</td><td style="text-align:right">${(order.subtotal || 0).toLocaleString()} CFA</td></tr>
-  ${order.deliveryFee > 0 ? `<tr><td>Delivery</td><td style="text-align:right">${order.deliveryFee.toLocaleString()} CFA</td></tr>` : ""}
-  ${order.discount > 0 ? `<tr style="color:green"><td>Early Discount (15%)</td><td style="text-align:right">-${order.discount.toLocaleString()} CFA</td></tr>` : ""}
-  <tr class="grand"><td><strong>Total</strong></td><td style="text-align:right"><strong>${(order.total || 0).toLocaleString()} CFA</strong></td></tr>
-</tbody></table>
-<div class="footer">Life at DAUST Store &nbsp;·&nbsp; DAUST Campus &nbsp;·&nbsp; Printed ${new Date().toLocaleString()}</div>
-</body></html>`);
+        w.document.write(buildPackingSlipHtml(order, order.invoiceId ? invoiceMap.get(order.invoiceId)?.number : undefined));
         w.document.close();
         setTimeout(() => w.print(), 300);
     };
@@ -222,6 +220,7 @@ ${order.items.map(item => `<tr>
             case "Delivered": return "bg-teal-50 text-teal-600";
             case "Cancelled": return "bg-red-50 text-red-600";
             case "Refunded": return "bg-rose-50 text-rose-600";
+            case "Invoiced": return "bg-sky-50 text-sky-600";
             default: return "bg-gray-100 text-gray-600";
         }
     };
@@ -355,9 +354,40 @@ ${order.items.map(item => `<tr>
                                 >
                                     {isBulkUpdating ? "Updating..." : "Apply"}
                                 </button>
+                                {canInvoice && !isPartner && (
+                                    <button
+                                        onClick={() => { setShowInvoicePicker(v => !v); setInvoiceError(""); }}
+                                        className="px-3 py-1.5 bg-sky-600 text-white text-xs font-black rounded-lg hover:bg-sky-700 transition-all"
+                                    >
+                                        Add to invoice…
+                                    </button>
+                                )}
                                 <button onClick={() => setSelectedIds(new Set())} className="text-xs text-gray-400 hover:text-red-500 font-bold transition-colors">
                                     Clear
                                 </button>
+                            </div>
+                        )}
+                        {selectedIds.size > 0 && showInvoicePicker && canInvoice && (
+                            <div className="p-3 bg-sky-50 rounded-xl border border-sky-100 space-y-2">
+                                <div className="flex items-center gap-2">
+                                    <select
+                                        aria-label="Invoice"
+                                        value={pickedInvoiceId}
+                                        onChange={e => setPickedInvoiceId(e.target.value)}
+                                        className="text-xs font-bold bg-white border border-gray-200 rounded-lg px-2 py-1.5 flex-1"
+                                    >
+                                        <option value="">Select an open invoice...</option>
+                                        {openInvoices.map(i => <option key={i._id} value={i._id}>{i.number} — {i.entity?.name}</option>)}
+                                    </select>
+                                    <button
+                                        onClick={handleLinkOrders}
+                                        disabled={!pickedInvoiceId || isLinking}
+                                        className="px-3 py-1.5 bg-brand-navy text-white text-xs font-black rounded-lg disabled:opacity-40"
+                                    >
+                                        {isLinking ? "Adding..." : "Add"}
+                                    </button>
+                                </div>
+                                {invoiceError && <p role="alert" className="text-xs font-bold text-red-600">{invoiceError}</p>}
                             </div>
                         )}
                     </div>
@@ -395,6 +425,15 @@ ${order.items.map(item => `<tr>
                                             <span className={`text-[9px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full ${getStatusColor(order.status)}`}>
                                                 {order.status}
                                             </span>
+                                            {order.invoiceId && invoiceMap.get(order.invoiceId) && (
+                                                <Link
+                                                    to={`/admin/invoices/${order.invoiceId}`}
+                                                    onClick={e => e.stopPropagation()}
+                                                    className="text-[9px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full bg-sky-50 text-sky-600 hover:bg-sky-100"
+                                                >
+                                                    {invoiceMap.get(order.invoiceId).number}
+                                                </Link>
+                                            )}
                                             {order.isGift && (
                                                 <span className="text-[9px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full bg-pink-50 text-pink-500">
                                                     <Gift size={10} className="inline -mt-0.5 mr-0.5" />Gift
@@ -485,7 +524,7 @@ ${order.items.map(item => `<tr>
                                 >
                                     <Printer size={14} /> Print
                                 </button>
-                                {!isPartner && !editingItems && (
+                                {!isPartner && !editingItems && (!isLinked || invoiceInfo?.status === "open" || invoiceInfo?.status === "issued") && (
                                     <button
                                         onClick={() => setEditingItems(selectedOrder.items.map(it => ({ ...it })))}
                                         className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 text-blue-600 hover:bg-blue-600 hover:text-white font-bold text-xs uppercase tracking-widest transition-all"
@@ -520,12 +559,14 @@ ${order.items.map(item => `<tr>
                                         {refunding ? "Refunding..." : "Refund"}
                                     </button>
                                 )}
+                                {!unpaidLinked && (
                                 <button
                                     onClick={() => setShowDeleteConfirm(true)}
                                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-red-50 text-red-600 hover:bg-red-600 hover:text-white font-bold text-xs uppercase tracking-widest transition-all"
                                 >
                                     <Trash2 size={14} /> Delete
                                 </button>
+                                )}
                                 <button
                                     onClick={() => setSelectedOrderId(null)}
                                     className="text-gray-400 hover:text-brand-navy font-bold text-xs uppercase tracking-widest"
@@ -537,6 +578,7 @@ ${order.items.map(item => `<tr>
 
                         <div className="p-8 space-y-10">
                             {/* Status Actions */}
+                            {!unpaidLinked && (
                             <div className="flex flex-wrap gap-3">
                                 <button
                                     onClick={() => handleStatusUpdate(selectedOrder._id, "Processing")}
@@ -566,6 +608,7 @@ ${order.items.map(item => `<tr>
                                 >
                                     <CheckCircle2 size={16} /> Paid
                                 </button>
+                                {!isLinked && (<>
                                 <button
                                     onClick={() => handleStatusUpdate(selectedOrder._id, "Cancelled")}
                                     className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${selectedOrder.status === "Cancelled" ? "bg-red-600 text-white shadow-lg shadow-red-600/20" : "bg-gray-100 text-gray-600 hover:bg-gray-200"
@@ -587,9 +630,12 @@ ${order.items.map(item => `<tr>
                                 >
                                     <Clock size={16} /> Pending Payment
                                 </button>
+                                </>)}
                             </div>
+                            )}
 
                             {/* Gift Toggle */}
+                            {!unpaidLinked && (
                             <div className={`p-4 rounded-2xl border flex items-center justify-between ${selectedOrder.isGift ? "bg-pink-50 border-pink-200" : "bg-gray-50 border-gray-100"}`}>
                                 <div className="flex items-center gap-3">
                                     <Gift size={18} className={selectedOrder.isGift ? "text-pink-500" : "text-gray-400"} />
@@ -607,6 +653,7 @@ ${order.items.map(item => `<tr>
                                     <span className={`absolute top-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform ${selectedOrder.isGift ? "translate-x-6" : "translate-x-0.5"}`} />
                                 </button>
                             </div>
+                            )}
 
                             {selectedOrder.naboopayOrderId && (
                                 <div className="p-6 bg-blue-50/50 rounded-2xl border border-blue-100 space-y-4">
