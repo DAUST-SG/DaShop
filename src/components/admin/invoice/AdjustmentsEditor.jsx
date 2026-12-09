@@ -43,7 +43,10 @@ export default function AdjustmentsEditor({ value, onChange, disabled }) {
                         className={inputCls}
                         value={a.mode}
                         disabled={disabled}
-                        onChange={(e) => patch(i, { mode: e.target.value })}
+                        onChange={(e) => {
+                            const mode = e.target.value;
+                            patch(i, mode === "percent" ? { mode, value: Math.min(100, a.value) } : { mode });
+                        }}
                     >
                         <option value="fixed">Fixed</option>
                         <option value="percent">Percent</option>

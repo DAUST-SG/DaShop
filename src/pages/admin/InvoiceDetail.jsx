@@ -2,7 +2,7 @@ import React, { useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery, useMutation } from "convex/react";
 import { api } from "../../../convex/_generated/api";
-import { ArrowLeft, Copy, Check, Download, Trash2 } from "lucide-react";
+import { ArrowLeft, Copy, Check, Download, Trash2, Loader2 } from "lucide-react";
 import LoadingSpinner from "../../components/ui/LoadingSpinner";
 import ProfitPanel from "../../components/admin/invoice/ProfitPanel";
 import AdjustmentsEditor from "../../components/admin/invoice/AdjustmentsEditor";
@@ -10,6 +10,7 @@ import { STATUS_STYLES } from "../../components/admin/invoice/statusStyles";
 import { formatPrice } from "../../utils/format.js";
 import { useAdmin } from "../../context/AdminContext";
 import { computeInvoice, computeCost } from "../../../convex/invoiceMath";
+import { downloadInvoicePdf } from "../../utils/invoicePdf.js";
 
 const card = "bg-white border border-gray-100 rounded-[2rem] p-6 shadow-sm";
 const btn = "h-11 px-5 rounded-xl text-xs font-black uppercase tracking-widest transition-all disabled:opacity-50";
@@ -24,11 +25,13 @@ export default function InvoiceDetail() {
     const markPaid = useMutation(api.invoices.markPaid);
     const cancel = useMutation(api.invoices.cancel);
     const removeOrder = useMutation(api.invoices.removeOrder);
+    const paymentInfo = useQuery(api.settings.getInvoicePaymentInfo, adminToken ? { adminToken } : "skip");
 
     const [draft, setDraft] = useState(null);
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
     const [copied, setCopied] = useState(false);
+    const [pdfBusy, setPdfBusy] = useState(false);
 
     const invoice = data?.invoice;
     const orders = data?.orders;
@@ -73,6 +76,25 @@ export default function InvoiceDetail() {
     const onCancel = () => {
         if (!window.confirm(`Cancel ${invoice.number}? Code orders will be cancelled and manually linked orders return to their previous status.`)) return;
         run(() => cancel({ adminToken, id }));
+    };
+
+    const onDownloadPdf = async () => {
+        setError("");
+        setPdfBusy(true);
+        try {
+            // Use the saved server summary, never the unsaved draft.
+            const locations = [...new Set(orders.map((o) => o.customer?.location).filter(Boolean))];
+            await downloadInvoicePdf({
+                invoice,
+                summary: data.summary,
+                paymentInfo: paymentInfo ?? "",
+                deliveryLocation: locations.length === 1 ? locations[0] : undefined,
+            });
+        } catch (err) {
+            setError(err?.message || "Could not generate the PDF.");
+        } finally {
+            setPdfBusy(false);
+        }
     };
 
     const copyCode = async () => {
@@ -125,8 +147,13 @@ export default function InvoiceDetail() {
                 {canAct && invoice.status === "issued" && <button disabled={busy} onClick={() => run(() => reopen({ adminToken, id }))} className={`${btn} border border-gray-200`}>Reopen</button>}
                 {canAct && data.canEdit && <button disabled={busy} onClick={onMarkPaid} className={`${btn} bg-emerald-600 text-white hover:bg-emerald-700`}>Mark paid</button>}
                 {canAct && data.canEdit && <button disabled={busy} onClick={onCancel} className={`${btn} border border-red-200 text-red-600 hover:bg-red-50`}>Cancel</button>}
-                <button disabled title="Coming soon" className={`${btn} border border-gray-200 inline-flex items-center gap-2`}>
-                    <Download size={14} /> Download PDF
+                <button
+                    disabled={dirty || pdfBusy}
+                    title={dirty ? "Save adjustments first" : undefined}
+                    onClick={onDownloadPdf}
+                    className={`${btn} border border-gray-200 inline-flex items-center gap-2`}
+                >
+                    {pdfBusy ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />} Download PDF
                 </button>
             </div>
 
