@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -16,6 +16,7 @@ vi.mock('convex/react', () => ({
 
 const checkCode = vi.fn();
 const placeOrder = vi.fn();
+const originalLocation = window.location;
 
 function renderCheckout() {
   localStorage.setItem(
@@ -52,6 +53,10 @@ describe('Checkout group order code', () => {
     useQuery.mockReturnValue(undefined);
   });
 
+  afterEach(() => {
+    Object.defineProperty(window, 'location', { configurable: true, value: originalLocation });
+  });
+
   it('applying a group code shows the banner and hides referral and coupon', async () => {
     checkCode.mockResolvedValue({ entityName: 'Robotics Club' });
     const user = userEvent.setup();
@@ -74,7 +79,6 @@ describe('Checkout group order code', () => {
     checkCode.mockResolvedValue({ entityName: 'Robotics Club' });
     placeOrder.mockResolvedValue({ orderId: 'ORD-9', invoiced: true });
     const hrefSet = vi.fn();
-    const originalLocation = window.location;
     Object.defineProperty(window, 'location', {
       configurable: true,
       value: { ...originalLocation, set href(v) { hrefSet(v); } },
@@ -92,7 +96,6 @@ describe('Checkout group order code', () => {
     expect(await screen.findByText('SUCCESS PAGE')).toBeInTheDocument();
     expect(placeOrder).toHaveBeenCalledWith(expect.objectContaining({ invoiceCode: 'ABC234' }));
     expect(hrefSet).not.toHaveBeenCalled();
-    Object.defineProperty(window, 'location', { configurable: true, value: originalLocation });
   });
 
   it('shows the server error for an invalid code', async () => {
@@ -122,6 +125,22 @@ describe('OrderSuccess group order', () => {
     );
     await waitFor(() =>
       expect(screen.getByText("Your order was added to Robotics Club's group order.")).toBeInTheDocument()
+    );
+  });
+
+  it('falls back to a generic message when the group name is missing', async () => {
+    useQuery.mockReturnValue({ orderId: 'ORD-9', status: 'Invoiced', total: 10000, createdAt: 1 });
+    render(
+      <MemoryRouter initialEntries={['/order/success/ORD-9']}>
+        <CartProvider>
+          <Routes>
+            <Route path="/order/success/:orderId" element={<OrderSuccess />} />
+          </Routes>
+        </CartProvider>
+      </MemoryRouter>
+    );
+    await waitFor(() =>
+      expect(screen.getByText('Your order was added to the group order.')).toBeInTheDocument()
     );
   });
 });

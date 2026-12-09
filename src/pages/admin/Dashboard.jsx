@@ -33,7 +33,7 @@ export default function AdminDashboard() {
 
     const [period, setPeriod] = useState("all");
 
-    const isLoading = products === undefined || (adminToken ? orders === undefined : false);
+    const isLoading = products === undefined || (adminToken ? orders === undefined : false) || (canSeeInvoices && invoiceSummary === undefined);
     // If no admin token (or orders query was skipped), treat as empty
     const allOrders = orders ?? [];
 

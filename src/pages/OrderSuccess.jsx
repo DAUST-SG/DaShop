@@ -117,7 +117,9 @@ export default function OrderSuccess() {
                 </h1>
                 <p className="text-gray-500 text-lg mb-10 font-medium">
                     {isGroupOrder
-                        ? `Your order was added to ${order?.groupOrder?.entityName ?? "your"}'s group order.`
+                        ? order?.groupOrder?.entityName
+                            ? `Your order was added to ${order.groupOrder.entityName}'s group order.`
+                            : "Your order was added to the group order."
                         : isConfirmed
                         ? "Your payment has been confirmed. Your order is being processed."
                         : isPending
