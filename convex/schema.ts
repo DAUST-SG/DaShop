@@ -113,6 +113,7 @@ export default defineSchema({
         })),
         subtotal: v.number(),
         deliveryFee: v.number(),
+        logoFees: v.optional(v.number()),
         discount: v.optional(v.number()),
         total: v.number(),
         status: v.string(),
@@ -134,7 +135,8 @@ export default defineSchema({
         isGift: v.optional(v.boolean()),
     })
         .index("by_orderId", ["orderId"])
-        .index("by_naboopayOrderId", ["naboopayOrderId"]),
+        .index("by_naboopayOrderId", ["naboopayOrderId"])
+        .index("by_status", ["status"]),
     adminUsers: defineTable({
         email: v.string(),
         name: v.string(),
@@ -144,6 +146,15 @@ export default defineSchema({
         createdAt: v.number(),
         createdBy: v.optional(v.string()),
     }).index("by_email", ["email"]),
+    // Customer login sessions. The token is the only thing the browser holds.
+    userSessions: defineTable({
+        token: v.string(),
+        userId: v.id("users"),
+        expiresAt: v.number(),
+        createdAt: v.number(),
+    })
+        .index("by_token", ["token"])
+        .index("by_user", ["userId"]),
     adminSessions: defineTable({
         token: v.string(),
         expiresAt: v.number(),

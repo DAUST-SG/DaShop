@@ -7,6 +7,7 @@ import Navbar from './Navbar';
 // Mock convex
 vi.mock('convex/react', () => ({
     useQuery: vi.fn(() => []), // Return empty array for collections
+    useMutation: vi.fn(() => vi.fn()), // AuthProvider's logout
 }));
 
 // Mock logo asset

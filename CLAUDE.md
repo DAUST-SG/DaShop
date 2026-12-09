@@ -57,7 +57,8 @@ The app has two distinct sections with separate routing:
 **Admin Routes** (`/admin/*`)
 - Uses `AdminLayout` component (Sidebar + protected routes)
 - Requires authentication via secure token-based system (`convex/auth.ts`)
-- Default password: `daust` (override via `ADMIN_PASSWORD` server env variable - NOT `VITE_` prefix)
+- Named admin accounts (email + password, `adminUsers` table) with per-feature permissions, checked server-side in every admin function via `requirePermission()`
+- Legacy password-only login works only when `ADMIN_PASSWORD` / `PARTNER_PASSWORD` are set in the Convex dashboard (server env, NOT `VITE_` prefix). There are no default passwords.
 - Session tokens (30min expiry) with auto-refresh
 - Includes Dashboard (analytics), Products (CRUD), Collections (CRUD), Orders (fulfillment tracking)
 
@@ -156,7 +157,7 @@ The admin authentication uses a **secure server-side system** (`convex/auth.ts`)
 
 **Password Configuration:**
 - Stored in `ADMIN_PASSWORD` environment variable (server-side only, NOT `VITE_` prefix)
-- Default fallback: `daust` (for development only)
+- No default fallback: if the variable is not set, password-only login is disabled
 - Password NEVER exposed to client code
 
 **Security Features:**

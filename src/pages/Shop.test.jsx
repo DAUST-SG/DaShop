@@ -7,6 +7,7 @@ import Shop from './Shop';
 // Mock Convex - return empty arrays so isLoading is false and no products come from Convex
 vi.mock('convex/react', () => ({
     useQuery: vi.fn(() => []),
+    useMutation: vi.fn(() => vi.fn()), // AuthProvider's logout
 }));
 
 describe('Shop Page', () => {

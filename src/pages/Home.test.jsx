@@ -6,6 +6,7 @@ import Home from './Home';
 
 vi.mock('convex/react', () => ({
     useQuery: vi.fn(() => []),
+    useMutation: vi.fn(() => vi.fn()), // AuthProvider's logout
 }));
 
 describe('Home Page', () => {

@@ -26,7 +26,13 @@ async function verifySignature(body: string, signature: string, secretKey: strin
     );
     const hashArray = Array.from(new Uint8Array(signatureBuffer));
     const hashHex = hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
-    return hashHex === signature;
+    const expected = signature.trim().toLowerCase();
+    if (hashHex.length !== expected.length) return false;
+    let diff = 0;
+    for (let i = 0; i < hashHex.length; i++) {
+        diff |= hashHex.charCodeAt(i) ^ expected.charCodeAt(i);
+    }
+    return diff === 0;
 }
 
 http.route({

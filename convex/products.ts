@@ -1,6 +1,6 @@
 import { query, mutation } from "./_generated/server";
 import { v } from "convex/values";
-import { verifyAdminToken, verifyManagerToken, logAudit } from "./auth";
+import { verifyManagerToken, logAudit, requirePermission, CONTENT_PERMISSIONS } from "./auth";
 
 declare const process: { env: Record<string, string | undefined> };
 
@@ -286,10 +286,7 @@ export const addProduct = mutation({
         adminToken: v.string(),
     },
     handler: async (ctx, args) => {
-        const isAuthorized = await verifyAdminToken(ctx, args.adminToken);
-        if (!isAuthorized) {
-            throw new Error("Unauthorized - Invalid or expired session");
-        }
+        await requirePermission(ctx, args.adminToken, "products");
         const { adminToken, ...productArgs } = args;
         const productId = await ctx.db.insert("products", productArgs);
         await logAudit(ctx, adminToken, "product.create", args.name, `Price: ${args.price}`);
@@ -315,10 +312,7 @@ export const addProductSet = mutation({
         adminToken: v.string(),
     },
     handler: async (ctx, args) => {
-        const isAuthorized = await verifyAdminToken(ctx, args.adminToken);
-        if (!isAuthorized) {
-            throw new Error("Unauthorized - Invalid or expired session");
-        }
+        await requirePermission(ctx, args.adminToken, "product_sets");
         const { adminToken, ...setArgs } = args;
         const setId = await ctx.db.insert("productSets", setArgs);
         await logAudit(ctx, adminToken, "product_set.create", args.name, `Price: ${args.specialPrice}`);
@@ -366,10 +360,7 @@ export const updateProduct = mutation({
         adminToken: v.string(),
     },
     handler: async (ctx, args) => {
-        const isAuthorized = await verifyAdminToken(ctx, args.adminToken);
-        if (!isAuthorized) {
-            throw new Error("Unauthorized - Invalid or expired session");
-        }
+        await requirePermission(ctx, args.adminToken, "products");
         const { id, adminToken, ...fields } = args;
         const product = await ctx.db.get(id);
         await ctx.db.patch(id, fields);
@@ -384,10 +375,7 @@ export const toggleActive = mutation({
         adminToken: v.string(),
     },
     handler: async (ctx, args) => {
-        const isAuthorized = await verifyAdminToken(ctx, args.adminToken);
-        if (!isAuthorized) {
-            throw new Error("Unauthorized - Invalid or expired session");
-        }
+        await requirePermission(ctx, args.adminToken, "products");
         const product = await ctx.db.get(args.id);
         await ctx.db.patch(args.id, { isActive: args.isActive });
         await logAudit(ctx, args.adminToken, args.isActive ? "product.activate" : "product.deactivate", product?.name ?? args.id);
@@ -413,10 +401,7 @@ export const updateProductSet = mutation({
         adminToken: v.string(),
     },
     handler: async (ctx, args) => {
-        const isAuthorized = await verifyAdminToken(ctx, args.adminToken);
-        if (!isAuthorized) {
-            throw new Error("Unauthorized - Invalid or expired session");
-        }
+        await requirePermission(ctx, args.adminToken, "product_sets");
         const { id, adminToken, ...fields } = args;
         const set = await ctx.db.get(id);
         await ctx.db.patch(id, fields);
@@ -431,8 +416,7 @@ export const bulkToggleActive = mutation({
         adminToken: v.string(),
     },
     handler: async (ctx, args) => {
-        const isAuthorized = await verifyAdminToken(ctx, args.adminToken);
-        if (!isAuthorized) throw new Error("Unauthorized");
+        await requirePermission(ctx, args.adminToken, "products");
         await Promise.all(args.ids.map(id => ctx.db.patch(id, { isActive: args.isActive })));
         await logAudit(ctx, args.adminToken, args.isActive ? "product.bulk_activate" : "product.bulk_deactivate", `${args.ids.length} products`);
     },
@@ -480,10 +464,7 @@ export const removeProductSet = mutation({
 export const generateUploadUrl = mutation({
     args: { adminToken: v.string() },
     handler: async (ctx, args) => {
-        const isAuthorized = await verifyAdminToken(ctx, args.adminToken);
-        if (!isAuthorized) {
-            throw new Error("Unauthorized - Invalid or expired session");
-        }
+        await requirePermission(ctx, args.adminToken, ...CONTENT_PERMISSIONS);
         return await ctx.storage.generateUploadUrl();
     },
 });

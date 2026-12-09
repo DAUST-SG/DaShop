@@ -1,5 +1,6 @@
-import { mutation, query } from "./_generated/server";
+import { mutation, query, internalQuery } from "./_generated/server";
 import { v } from "convex/values";
+import type { Id } from "./_generated/dataModel";
 
 declare const process: { env: Record<string, string | undefined> };
 
@@ -50,6 +51,13 @@ async function verifyPassword(password: string, stored: string): Promise<boolean
     } catch {
         return false;
     }
+}
+
+function safeEqual(a: string, b: string): boolean {
+    if (a.length !== b.length) return false;
+    let diff = 0;
+    for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+    return diff === 0;
 }
 
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
@@ -119,7 +127,7 @@ export const login = mutation({
                 permissions: user.permissions,
             });
 
-            cleanupSessions(ctx, now);
+            await cleanupSessions(ctx, now);
             await ctx.db.insert("auditLogs", { action: "auth.login", actor: user.name, actorEmail: user.email, timestamp: now });
 
             return {
@@ -132,16 +140,17 @@ export const login = mutation({
             };
         }
 
-        // Mode 2: Legacy password-only login (for bootstrapping first user)
-        const adminPassword = process.env.ADMIN_PASSWORD || "daust";
-        const partnerPassword = process.env.PARTNER_PASSWORD || "uniwear";
+        // Mode 2: Legacy password-only login (for bootstrapping first user).
+        // Only enabled for passwords set in the Convex dashboard: there are no defaults.
+        const adminPassword = process.env.ADMIN_PASSWORD;
+        const partnerPassword = process.env.PARTNER_PASSWORD;
 
         let role: "manager" | "partner";
         let permissions: string[];
-        if (args.password === adminPassword) {
+        if (adminPassword && safeEqual(args.password, adminPassword)) {
             role = "manager";
             permissions = [...ALL_PERMISSIONS];
-        } else if (args.password === partnerPassword) {
+        } else if (partnerPassword && safeEqual(args.password, partnerPassword)) {
             role = "partner";
             permissions = ["orders"];
         } else {
@@ -149,7 +158,7 @@ export const login = mutation({
         }
 
         await ctx.db.insert("adminSessions", { token, expiresAt, createdAt: now, role, permissions });
-        cleanupSessions(ctx, now);
+        await cleanupSessions(ctx, now);
         await ctx.db.insert("auditLogs", { action: "auth.login", actor: `${role} (legacy)`, timestamp: now });
 
         return { token, expiresAt, role, permissions };
@@ -166,13 +175,8 @@ async function cleanupSessions(ctx: any, now: number) {
 export const verifyToken = query({
     args: { token: v.string() },
     handler: async (ctx, args) => {
-        const session = await ctx.db
-            .query("adminSessions")
-            .filter((q) => q.eq(q.field("token"), args.token))
-            .first();
-
-        if (!session) return { valid: false, reason: "Session not found" };
-        if (Date.now() > session.expiresAt) return { valid: false, reason: "Session expired" };
+        const session = await getSession(ctx, args.token);
+        if (!session) return { valid: false, reason: "Session not found or expired" };
 
         return {
             valid: true,
@@ -186,7 +190,7 @@ export const verifyToken = query({
 export const logout = mutation({
     args: { token: v.string() },
     handler: async (ctx, args) => {
-        const session = await ctx.db.query("adminSessions").filter((q) => q.eq(q.field("token"), args.token)).first();
+        const session = await findSession(ctx, args.token);
         if (session) await ctx.db.delete(session._id);
         return { success: true };
     },
@@ -195,12 +199,8 @@ export const logout = mutation({
 export const refreshSession = mutation({
     args: { token: v.string() },
     handler: async (ctx, args) => {
-        const session = await ctx.db.query("adminSessions").filter((q) => q.eq(q.field("token"), args.token)).first();
-        if (!session) throw new Error("Session not found");
-        if (Date.now() > session.expiresAt) {
-            await ctx.db.delete(session._id);
-            throw new Error("Session expired");
-        }
+        const session = await getSession(ctx, args.token);
+        if (!session) throw new Error("Session expired or account deactivated");
         const newExpiresAt = Date.now() + 30 * 60 * 1000;
         await ctx.db.patch(session._id, { expiresAt: newExpiresAt });
         return { expiresAt: newExpiresAt };
@@ -209,13 +209,25 @@ export const refreshSession = mutation({
 
 // ── Helper functions for mutations ──
 
-async function getSession(ctx: any, token: string) {
+async function findSession(ctx: any, token: string) {
     if (!token) return null;
-    const session = await ctx.db.query("adminSessions").filter((q: any) => q.eq(q.field("token"), token)).first();
+    return await ctx.db
+        .query("adminSessions")
+        .withIndex("by_token", (q: any) => q.eq("token", token))
+        .first();
+}
+
+// Returns the live session, or null. For named accounts, the account is re-read on
+// every call so deactivation and permission changes take effect immediately.
+// Never writes: this runs inside queries too. Expired sessions are removed at login.
+async function getSession(ctx: any, token: string) {
+    const session = await findSession(ctx, token);
     if (!session) return null;
-    if (Date.now() > session.expiresAt) {
-        await ctx.db.delete(session._id);
-        return null;
+    if (Date.now() > session.expiresAt) return null;
+    if (session.adminUserId) {
+        const user = await ctx.db.get(session.adminUserId);
+        if (!user || user.isActive === false) return null;
+        return { ...session, permissions: user.permissions };
     }
     return session;
 }
@@ -233,11 +245,41 @@ export async function verifyManagerToken(ctx: any, token: string): Promise<boole
 }
 
 export async function verifyPermission(ctx: any, token: string, permission: string): Promise<boolean> {
+    return verifyAnyPermission(ctx, token, [permission]);
+}
+
+export async function verifyAnyPermission(ctx: any, token: string, permissions: readonly string[]): Promise<boolean> {
     const session = await getSession(ctx, token);
     if (!session) return false;
     if (session.role === "manager" && !session.permissions) return true;
     const perms: string[] = session.permissions ?? [];
-    return perms.includes(permission);
+    return permissions.some((p) => perms.includes(p));
+}
+
+// Throws unless the session holds at least one of the given permissions.
+export async function requirePermission(ctx: any, token: string, ...permissions: string[]): Promise<void> {
+    if (!(await verifyAnyPermission(ctx, token, permissions))) {
+        throw new Error(`Unauthorized - requires '${permissions.join("' or '")}' permission`);
+    }
+}
+
+// Permissions that may upload or manage media while editing content.
+export const CONTENT_PERMISSIONS = ["media", "products", "product_sets", "collections", "hero"] as const;
+
+// For actions, which cannot read the database directly.
+export const checkPermission = internalQuery({
+    args: { token: v.string(), permissions: v.array(v.string()) },
+    handler: async (ctx, args) => verifyAnyPermission(ctx, args.token, args.permissions),
+});
+
+export const checkManager = internalQuery({
+    args: { token: v.string() },
+    handler: async (ctx, args) => verifyManagerToken(ctx, args.token),
+});
+
+function assertKnownPermissions(perms: string[]) {
+    const unknown = perms.filter((p) => !(ALL_PERMISSIONS as readonly string[]).includes(p));
+    if (unknown.length) throw new Error(`Unknown permission(s): ${unknown.join(", ")}`);
 }
 
 // ── Audit logging ──
@@ -314,6 +356,7 @@ export const createAdminUser = mutation({
         if (existing) throw new Error("An admin user with this email already exists.");
 
         if (args.password.length < 8) throw new Error("Password must be at least 8 characters.");
+        assertKnownPermissions(args.permissions);
 
         const passwordHash = await hashPassword(args.password);
         const userId = await ctx.db.insert("adminUsers", {
@@ -345,7 +388,10 @@ export const updateAdminUser = mutation({
 
         const patch: Record<string, any> = {};
         if (args.name !== undefined) patch.name = args.name.trim();
-        if (args.permissions !== undefined) patch.permissions = args.permissions;
+        if (args.permissions !== undefined) {
+            assertKnownPermissions(args.permissions);
+            patch.permissions = args.permissions;
+        }
         if (args.isActive !== undefined) patch.isActive = args.isActive;
         if (args.newPassword) {
             if (args.newPassword.length < 8) throw new Error("Password must be at least 8 characters.");
@@ -369,7 +415,7 @@ export const changeOwnPassword = mutation({
         const session = await getSession(ctx, args.adminToken);
         if (!session || !session.adminUserId) throw new Error("Not logged in as a user account.");
 
-        const user = await ctx.db.get(session.adminUserId);
+        const user = await ctx.db.get(session.adminUserId as Id<"adminUsers">);
         if (!user) throw new Error("User not found.");
 
         const valid = await verifyPassword(args.currentPassword, user.passwordHash);

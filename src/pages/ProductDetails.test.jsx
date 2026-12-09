@@ -7,6 +7,7 @@ import ProductDetails from './ProductDetails';
 // Mock Convex
 vi.mock('convex/react', () => ({
     useQuery: vi.fn(() => null), // Simulate loading state
+    useMutation: vi.fn(() => vi.fn()), // AuthProvider's logout
 }));
 
 describe('ProductDetails Page', () => {

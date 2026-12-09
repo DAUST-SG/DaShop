@@ -228,7 +228,7 @@ ${order.items.map(item => `<tr>
 
     const handleCheckStatus = async (naboopayId) => {
         try {
-            const result = await checkNabooStatus({ orderId: naboopayId });
+            const result = await checkNabooStatus({ orderId: naboopayId, adminToken });
             if (result && result.transaction_status) {
                 alert(`NabooPay Status: ${result.transaction_status}`);
             }
@@ -241,7 +241,7 @@ ${order.items.map(item => `<tr>
         try {
             if (newStatus === "Cancelled" && selectedOrder?.naboopayOrderId) {
                 try {
-                    await deleteNabooTransaction({ orderId: selectedOrder.naboopayOrderId });
+                    await deleteNabooTransaction({ orderId: selectedOrder.naboopayOrderId, adminToken });
                 } catch {
                     // Continue anyway — transaction may already be deleted or expired
                 }
@@ -257,7 +257,7 @@ ${order.items.map(item => `<tr>
         if (!window.confirm(`Issue a refund for order ${selectedOrder.orderId}? This will contact NabooPay and cannot be undone.`)) return;
         setRefunding(true);
         try {
-            await refundNabooTransaction({ naboopayOrderId: selectedOrder.naboopayOrderId });
+            await refundNabooTransaction({ naboopayOrderId: selectedOrder.naboopayOrderId, adminToken });
             await updateStatus({ id: selectedOrder._id, status: "Refunded", adminToken });
         } catch (err) {
             alert(`Refund failed: ${err?.message || "Unknown error"}`);
