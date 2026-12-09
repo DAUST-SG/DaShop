@@ -1,5 +1,6 @@
 import { action } from "./_generated/server";
-import { internal } from "./_generated/api";
+import { api, internal } from "./_generated/api";
+import { ConvexError } from "convex/values";
 import { checkoutArgs } from "./orders";
 import { createNabooPayTransaction } from "./naboopay";
 
@@ -13,6 +14,13 @@ const SITE_URL = process.env.SITE_URL || "https://shop.daustgov.com";
 export const placeOrder = action({
   args: checkoutArgs,
   handler: async (ctx, args): Promise<{ orderId: string; checkoutUrl?: string; invoiced?: boolean }> => {
+    // Goes through checkCode so wrong guesses count toward its rate limit (a throw inside
+    // createOrder would roll the count back).
+    if (args.invoiceCode) {
+      const check = await ctx.runMutation(api.invoices.checkCode, { code: args.invoiceCode });
+      if ("error" in check) throw new ConvexError(check.error);
+    }
+
     const order = await ctx.runMutation(internal.orders.createOrder, args);
 
     if (order.invoiced) return { orderId: order.orderId, invoiced: true };

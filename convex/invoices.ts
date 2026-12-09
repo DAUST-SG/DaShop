@@ -1,4 +1,5 @@
 import { query, mutation, internalMutation } from "./_generated/server";
+import { internal } from "./_generated/api";
 import { ConvexError, v } from "convex/values";
 import { getActorInfo, logAudit, requirePermission, verifyAnyPermission } from "./auth";
 import { computeInvoice, formatInvoiceNumber, generateInvoiceCode, normalizeCode } from "./invoiceMath";
@@ -211,6 +212,87 @@ export const reopen = mutation({
         if (invoice.status !== "issued") throw new Error("Only an issued invoice can be reopened.");
         await ctx.db.patch(args.id, { status: "open" });
         await logAudit(ctx, args.adminToken, "invoice.reopen", invoice.number);
+    },
+});
+
+const LINKABLE = ["Pending Payment", "Expired", "Failed"];
+
+// Detaches an order from its invoice: code orders are cancelled, manual orders go back
+// to the status they had before they were linked.
+async function unlinkOrder(ctx: any, order: any, now: number) {
+    const restored = order.invoiceSource === "manual" && order.preInvoiceStatus ? order.preInvoiceStatus : "Cancelled";
+    await ctx.db.patch(order._id, {
+        status: restored,
+        statusHistory: [...(order.statusHistory ?? []), { status: restored, timestamp: now }],
+        invoiceId: undefined,
+        invoiceSource: undefined,
+        preInvoiceStatus: undefined,
+    });
+}
+
+export const linkOrders = mutation({
+    args: { adminToken: v.string(), invoiceId: v.id("invoices"), orderIds: v.array(v.id("orders")) },
+    handler: async (ctx, args) => {
+        await requirePermission(ctx, args.adminToken, "invoices");
+        const invoice = await ctx.db.get(args.invoiceId);
+        if (!invoice) throw new Error("Invoice not found.");
+        if (invoice.status !== "open") throw new Error("Orders can only be added to an open invoice.");
+
+        const orders = [];
+        for (const id of new Set(args.orderIds)) {
+            const order = await ctx.db.get(id);
+            if (!order) throw new Error("Order not found.");
+            if (order.invoiceId) throw new Error(`Order ${order.orderId} is already on an invoice.`);
+            if (!LINKABLE.includes(order.status)) {
+                throw new Error(`Order ${order.orderId} is ${order.status}; only Pending Payment, Expired or Failed orders can be added.`);
+            }
+            orders.push(order);
+        }
+
+        const now = Date.now();
+        for (const order of orders) {
+            await ctx.db.patch(order._id, {
+                preInvoiceStatus: order.status,
+                invoiceSource: "manual",
+                invoiceId: args.invoiceId,
+                status: "Invoiced",
+                statusHistory: [...(order.statusHistory ?? []), { status: "Invoiced", timestamp: now }],
+            });
+            if (order.naboopayOrderId) {
+                await ctx.scheduler.runAfter(0, internal.naboopay.deleteTransactionInternal, { naboopayOrderId: order.naboopayOrderId });
+            }
+            await logAudit(ctx, args.adminToken, "invoice.add_order", invoice.number, `Added ${order.orderId}`);
+        }
+        return { linked: orders.length };
+    },
+});
+
+export const removeOrder = mutation({
+    args: { adminToken: v.string(), invoiceId: v.id("invoices"), orderId: v.id("orders") },
+    handler: async (ctx, args) => {
+        await requirePermission(ctx, args.adminToken, "invoices");
+        const invoice = await ctx.db.get(args.invoiceId);
+        if (!invoice) throw new Error("Invoice not found.");
+        if (!EDITABLE.includes(invoice.status)) throw new Error(`Orders cannot be removed from a ${invoice.status} invoice.`);
+        const order = await ctx.db.get(args.orderId);
+        if (!order || order.invoiceId !== args.invoiceId) throw new Error("This order is not on the invoice.");
+        await unlinkOrder(ctx, order, Date.now());
+        await logAudit(ctx, args.adminToken, "invoice.remove_order", invoice.number, `Removed ${order.orderId}`);
+    },
+});
+
+export const cancel = mutation({
+    args: { adminToken: v.string(), id: v.id("invoices") },
+    handler: async (ctx, args) => {
+        await requirePermission(ctx, args.adminToken, "invoices");
+        const invoice = await ctx.db.get(args.id);
+        if (!invoice) throw new Error("Invoice not found.");
+        if (!EDITABLE.includes(invoice.status)) throw new Error(`A ${invoice.status} invoice cannot be cancelled.`);
+        const now = Date.now();
+        const orders = await loadOrders(ctx, args.id);
+        for (const order of orders) await unlinkOrder(ctx, order, now);
+        await ctx.db.patch(args.id, { status: "cancelled", cancelledAt: now });
+        await logAudit(ctx, args.adminToken, "invoice.cancel", invoice.number, `Orders released: ${orders.map((o: any) => o.orderId).join(", ") || "none"}`);
     },
 });
 
