@@ -24,15 +24,15 @@ describe('Footer Component', () => {
         expect(screen.getByText(/Handcrafted with pride in Dakar/i)).toBeInTheDocument();
     });
 
-    it('contains policy links at the bottom', () => {
-        render(
+    it('has no placeholder links and a real TikTok icon', () => {
+        const { container } = render(
             <BrowserRouter>
                 <Footer />
             </BrowserRouter>
         );
 
-        expect(screen.getByText(/Privacy Policy/i)).toBeInTheDocument();
-        expect(screen.getByText(/Terms of Service/i)).toBeInTheDocument();
-        expect(screen.getByText(/Cookie Policy/i)).toBeInTheDocument();
+        expect(container.querySelectorAll('a[href="#"]')).toHaveLength(0);
+        expect(screen.getByText(/New Arrivals/i).closest('a')).toHaveAttribute('href', '/shop?sort=newest');
+        expect(screen.getByLabelText('TikTok').querySelector('svg')).not.toBeNull();
     });
 });

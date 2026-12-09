@@ -10,7 +10,7 @@ describe('Cart Page', () => {
         // Heading shown when cart is empty
         expect(screen.getByText(/Your Bag is Empty/i)).toBeInTheDocument();
         // Subtitle text shown in empty state
-        expect(screen.getByText(/Items stay in your bag for a limited time/i)).toBeInTheDocument();
+        expect(screen.getByText(/Browse hoodies, tees and more/i)).toBeInTheDocument();
     });
 
     it('contains a link back to shop', () => {

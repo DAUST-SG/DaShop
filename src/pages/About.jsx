@@ -1,8 +1,10 @@
 import React from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, Sparkles, Heart, Users, MapPin, ShieldCheck, Zap } from "lucide-react";
+import { usePageTitle } from "../hooks/usePageTitle.js";
 
 export default function About() {
+  usePageTitle("About");
   const values = [
     { icon: Sparkles, title: "Uncompromising Quality", text: "Every thread is chosen for its performance and feel. We partner with the best textile experts in Senegal to ensure your DAUST merch lasts for generations." },
     { icon: Heart, title: "Student-Led Design", text: "Our designs are born in the DAUST studios. They reflect the real experiences and aspirations of our student body, not just corporate branding." },

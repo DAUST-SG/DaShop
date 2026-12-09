@@ -46,11 +46,11 @@ export default function Navbar() {
     <>
       {/* ── Desktop / Sticky Nav ── */}
       <nav
-        className={`sticky top-0 z-[100] transition-all duration-500 ${scrolled ? "glass-morphism shadow-sm" : "bg-white/95 backdrop-blur-md"
+        className={`sticky top-0 z-[100] transition-all duration-500 ${scrolled ? "bg-white shadow-sm border-b border-gray-100" : "bg-white"
           }`}
       >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full">
-          <div className="flex items-center justify-between h-20 lg:h-32 relative">
+          <div className="flex items-center justify-between h-20 lg:h-28 relative">
 
             {/* Left Box: Navigation Links */}
             <div className="hidden lg:flex items-center gap-2 flex-1 animate-fade-in">
@@ -97,12 +97,12 @@ export default function Navbar() {
             {/* Center Box: Logo */}
             <Link
               to="/"
-              className="absolute left-1/2 -translate-x-1/2 flex items-center group flex-shrink-0"
+              className="lg:absolute lg:left-1/2 lg:-translate-x-1/2 flex items-center group flex-shrink-0"
             >
               <img
                 src={logo}
                 alt="Life at DAUST"
-                className="h-8 sm:h-10 lg:h-[120px] w-auto transition-transform duration-700 group-hover:scale-105"
+                className="h-12 sm:h-14 lg:h-20 w-auto transition-transform duration-700 group-hover:scale-105"
               />
             </Link>
 

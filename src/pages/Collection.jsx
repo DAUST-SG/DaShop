@@ -5,10 +5,12 @@ import { api } from "../../convex/_generated/api";
 import ProductCard from "../components/ProductCard.jsx";
 import Skeleton from "../components/ui/Skeleton.jsx";
 import { ArrowRight, Filter, SlidersHorizontal, ShoppingBag } from "lucide-react";
+import { usePageTitle } from "../hooks/usePageTitle.js";
 
 export default function Collection() {
   const { slug } = useParams();
   const collection = useQuery(api.collections.getBySlug, { slug });
+  usePageTitle(collection?.name);
   const allProducts = useQuery(api.products.list);
 
   const isLoading = collection === undefined || allProducts === undefined;

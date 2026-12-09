@@ -10,6 +10,12 @@ describe('formatPrice utility', () => {
         expect(normalizeSpaces(formatPrice(1000000))).toBe('1 000 000 CFA');
     });
 
+    it('groups four-digit prices the same way as larger ones', () => {
+        expect(normalizeSpaces(formatPrice(6500))).toBe('6 500 CFA');
+        expect(normalizeSpaces(formatPrice(-2500))).toBe('-2 500 CFA');
+        expect(normalizeSpaces(formatPrice(999))).toBe('999 CFA');
+    });
+
     it('formats zero correctly', () => {
         expect(normalizeSpaces(formatPrice(0))).toBe('0 CFA');
     });

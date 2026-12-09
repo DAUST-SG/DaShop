@@ -10,12 +10,16 @@ import Skeleton from "../components/ui/Skeleton.jsx";
 const CATEGORIES = ["All Categories", "T-Shirts", "Hoodies", "Quarter Zip", "Caps", "Shorts", "Joggers", "Drinkware", "Accessories"];
 import { Filter, ChevronDown, X, LayoutGrid, Search, Package } from "lucide-react";
 import shopHero from "../assets/shop-hero.jpg";
+import { usePageTitle } from "../hooks/usePageTitle.js";
 
 export default function Shop() {
+  usePageTitle("Shop");
   const location = useLocation();
   const collections = useQuery(api.collections.list);
   const [category, setCategory] = useState("All Categories");
-  const [sort, setSort] = useState("Featured");
+  const [sort, setSort] = useState(() =>
+    new URLSearchParams(location.search).get("sort") === "newest" ? "Newest Arrivals" : "Featured"
+  );
   const [searchQuery, setSearchQuery] = useState("");
   const [categoryDropdownOpen, setCategoryDropdownOpen] = useState(false);
   const [sortDropdownOpen, setSortDropdownOpen] = useState(false);
@@ -56,7 +60,7 @@ export default function Shop() {
     let sorted = [...filtered];
     if (sort === "Price: Low to High") sorted.sort((a, b) => effectivePrice(a) - effectivePrice(b));
     if (sort === "Price: High to Low") sorted.sort((a, b) => effectivePrice(b) - effectivePrice(a));
-    if (sort === "Newest Arrivals") sorted.sort((a, b) => b._id.localeCompare(a._id));
+    if (sort === "Newest Arrivals") sorted.sort((a, b) => (b._creationTime ?? 0) - (a._creationTime ?? 0));
 
     // Group by collection
     const groups = {};

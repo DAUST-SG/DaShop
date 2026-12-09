@@ -2,23 +2,16 @@ import React, { useRef, useEffect, useState, useMemo } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
-import { ArrowRight, ChevronLeft, ChevronRight, Quote, Star, Zap } from "lucide-react";
+import { ArrowRight, ChevronLeft, ChevronRight, Zap } from "lucide-react";
 import Hero from "../components/Hero.jsx";
 import Newsletter from "../components/Newsletter.jsx";
 import ProductCard from "../components/ProductCard.jsx";
 import Skeleton from "../components/ui/Skeleton.jsx";
 import Button from "../components/ui/Button.jsx";
+import { usePageTitle } from "../hooks/usePageTitle.js";
 
 /* ─── Data ─────────────────────────────────────────────────── */
 
-const testimonials = [
-  { name: "Amadou D.", role: "CS, Class of 2026", text: "The hoodie quality is unreal. I wear mine almost every day. Everyone asks where I got it." },
-  { name: "Fatou S.", role: "EE, Class of 2025", text: "Ordered the ELEC Engineer tee and it fit perfectly. The print has held up through dozens of washes." },
-  { name: "Moussa K.", role: "Proud Parent", text: "Bought the Proud Parent hoodie for my wife and she absolutely loves it. Thoughtful design." },
-  { name: "Aïda B.", role: "Business, Class of 2027", text: "Finally campus merch I'm proud to wear off-campus too. The quality is genuinely premium." },
-  { name: "Omar T.", role: "Alumni, Class of 2024", text: "Ordered three hoodies for graduation week. They arrived on time and looked amazing in photos." },
-  { name: "Rama N.", role: "CS, Class of 2026", text: "The limited edition drop sold out fast. Glad I caught it. Wearing it at every hackathon now." },
-];
 
 const STRIP_ITEMS = [
   "New Drops",
@@ -132,47 +125,10 @@ function TestimonialCard({ t }) {
   );
 }
 
-function TestimonialMarquee() {
-  const half1 = testimonials;
-  const half2 = [...testimonials].reverse();
-  const doubled1 = [...half1, ...half1];
-  const doubled2 = [...half2, ...half2];
-
-  const ref = useReveal(0.1);
-
-  return (
-    <section className="bg-gray-50/70 py-20 sm:py-28 overflow-hidden">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mb-12">
-        <div ref={ref} className="section-reveal text-center">
-          <h2 className="text-[var(--text-4xl)] font-[900] text-brand-navy tracking-tight mb-3">
-            Community Voices
-          </h2>
-          <p className="text-gray-400 text-base max-w-md mx-auto">
-            Hear from students, parents, and alumni who wear DAUST with pride.
-          </p>
-        </div>
-      </div>
-
-      {/* Row 1 · left to right */}
-      <div className="overflow-hidden -mx-4 sm:-mx-6 lg:-mx-8 mb-4">
-        <div className="flex animate-marquee" style={{ width: "max-content" }}>
-          {doubled1.map((t, i) => <TestimonialCard key={i} t={t} />)}
-        </div>
-      </div>
-
-      {/* Row 2 – right to left */}
-      <div className="overflow-hidden -mx-4 sm:-mx-6 lg:-mx-8">
-        <div className="flex animate-marquee-rev" style={{ width: "max-content" }}>
-          {doubled2.map((t, i) => <TestimonialCard key={i} t={t} />)}
-        </div>
-      </div>
-    </section>
-  );
-}
-
 /* ─── Main Component ─────────────────────────────────────────── */
 
 export default function Home() {
+  usePageTitle();
   const collections = useQuery(api.collections.list);
   const scrollRef = useRef(null);
   const rawProducts = useQuery(api.products.list);
@@ -195,13 +151,12 @@ export default function Home() {
 
   const featuredProduct = useMemo(() => {
     if (products.length === 0) return null;
-    return products.find(p => p.category === "Hoodies" && p.rating >= 4.8) ||
-      products.find(p => p.category === "Hoodies") ||
+    return products.find(p => p.category === "Hoodies") ||
       products[0] || null;
   }, [products]);
 
   const trendingProducts = useMemo(() => {
-    return [...products].sort((a, b) => b.rating - a.rating).slice(0, 8);
+    return [...products].sort((a, b) => (b._creationTime ?? 0) - (a._creationTime ?? 0)).slice(0, 8);
   }, [products]);
 
   const collectionsRef = useReveal(0.08);
@@ -217,7 +172,7 @@ export default function Home() {
 
       {/* 1 ── HERO ── */}
       <Hero
-        title="Welcome to the Life At Daust Store"
+        title="Welcome to the Life at DAUST Store"
         subtitle="Campus apparel and essentials designed by students, made for the DAUST community."
         cta="Shop Collection"
         image={currentSlide?.type === "image" ? currentSlide.url : (!currentSlide ? "/assets/DaustianShoot/Homepage.jpg" : undefined)}
@@ -346,24 +301,6 @@ export default function Home() {
                   {featuredProduct.description}
                 </p>
 
-                {/* Stars */}
-                <div className="flex items-center gap-3 mb-8">
-                  <div className="flex gap-0.5">
-                    {Array.from({ length: 5 }).map((_, i) => (
-                      <Star
-                        key={i}
-                        size={15}
-                        className={
-                          i < Math.floor(featuredProduct.rating)
-                            ? "text-yellow-400 fill-current"
-                            : "text-gray-200"
-                        }
-                      />
-                    ))}
-                  </div>
-                  <span className="text-sm font-[700] text-gray-400">{featuredProduct.rating} / 5</span>
-                </div>
-
                 <Link to={`/product/${featuredProduct._id || featuredProduct.id}`}>
                   <Button variant="primary" size="lg" className="rounded-full group gap-2.5 pr-5">
                     Shop Now
@@ -383,10 +320,10 @@ export default function Home() {
             <div className="flex items-end justify-between mb-10 sm:mb-14">
               <div>
                 <h2 className="text-[var(--text-4xl)] font-[900] text-brand-navy tracking-tight mb-3">
-                  Trending Now
+                  Latest Drops
                 </h2>
                 <p className="text-gray-400 text-base max-w-md">
-                  The pieces everyone on campus is wearing right now.
+                  The newest pieces in the store.
                 </p>
               </div>
               <div className="hidden sm:flex items-center gap-2">
@@ -423,9 +360,6 @@ export default function Home() {
           </div>
         </div>
       </section>
-
-      {/* 7 ── TESTIMONIALS MARQUEE ── */}
-      <TestimonialMarquee />
 
       {/* 8 ── NEWSLETTER ── */}
       <Newsletter />

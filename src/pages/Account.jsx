@@ -5,6 +5,7 @@ import { useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import { useAuth } from "../context/AuthContext.jsx";
 import Button from "../components/ui/Button";
+import { usePageTitle } from "../hooks/usePageTitle.js";
 
 const TIER_TABLE = [
   { referrals: 1, coupon: "12.5% off" },
@@ -16,6 +17,7 @@ const TIER_TABLE = [
 ];
 
 export default function Account() {
+  usePageTitle("My account");
   const { session, logout } = useAuth();
   const navigate = useNavigate();
   const [copied, setCopied] = useState(false);

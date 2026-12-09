@@ -1,18 +1,20 @@
 import React, { useState, useEffect } from "react";
 import { useParams, Link } from "react-router-dom";
-import { ChevronRight, ShoppingCart, Star, Info, Shield, Truck, CheckCircle } from "lucide-react";
+import { ChevronRight, ShoppingCart, Info, Shield, Truck, CheckCircle } from "lucide-react";
 import { useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import { useCart } from "../context/CartContext.jsx";
 import { formatPrice } from "../utils/format.js";
 import Button from "../components/ui/Button";
 import LoadingSpinner from "../components/ui/LoadingSpinner";
+import { usePageTitle } from "../hooks/usePageTitle.js";
 
 export default function ProductDetails() {
     const { id } = useParams();
     const { addItem, showToast } = useCart();
 
     const product = useQuery(api.products.getById, id ? { id } : "skip");
+    usePageTitle(product?.name);
 
     const [mainImage, setMainImage] = useState(null);
     const [selectedColor, setSelectedColor] = useState(null);
@@ -185,11 +187,6 @@ export default function ProductDetails() {
                                     {formatPrice(product.price)}
                                 </span>
                             )}
-                            <div className="hidden sm:block h-6 w-[1px] bg-gray-200" />
-                            <div className="flex items-center gap-1 px-2 py-1 sm:px-3 sm:py-1.5 bg-yellow-50 rounded-lg">
-                                <Star size={12} fill="#fbbf24" className="text-yellow-400 sm:w-4 sm:h-4" />
-                                <span className="text-xs sm:text-sm font-black text-gray-800">{product.rating}</span>
-                            </div>
                         </div>
                     </div>
 
@@ -625,8 +622,8 @@ export default function ProductDetails() {
                             <Truck size={20} className="text-brand-orange" />
                         </div>
                         <div>
-                            <p className="text-[10px] font-black uppercase text-gray-900 leading-none">Fast Delivery</p>
-                            <p className="text-[10px] text-gray-500 mt-1">{product.shippingTimeline || "10-15 days campus ship"}</p>
+                            <p className="text-[10px] font-black uppercase text-gray-900 leading-none">Made to Order</p>
+                            <p className="text-[10px] text-gray-500 mt-1">{product.shippingTimeline || "Ready in 10–15 days"}</p>
                         </div>
                     </div>
                     <div className="flex items-center gap-3">
@@ -635,7 +632,7 @@ export default function ProductDetails() {
                         </div>
                         <div>
                             <p className="text-[10px] font-black uppercase text-gray-900 leading-none">Secure Payment</p>
-                            <p className="text-[10px] text-gray-500 mt-1">100% encrypted</p>
+                            <p className="text-[10px] text-gray-500 mt-1">Wave or Orange Money via NabooPay</p>
                         </div>
                     </div>
                 </div>

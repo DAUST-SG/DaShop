@@ -51,7 +51,7 @@ export default function AdminLogin() {
 
             <div className="relative z-10 w-full max-w-[400px] animate-fade-in-up">
                 <div className="text-center mb-12">
-                    <img src={logo} alt="Life at DAUST" className="h-[90px] w-auto mx-auto mb-8 drop-shadow-2xl" />
+                    <img src={logo} alt="Life at DAUST" className="h-20 w-auto mx-auto mb-8 drop-shadow-2xl" />
                     <h1 className="text-3xl font-bold text-white tracking-tight mb-2">Log in to your account</h1>
                 </div>
 

@@ -5,8 +5,10 @@ import Button from "../components/ui/Button";
 import { useCart } from "../context/CartContext.jsx";
 import { useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
+import { usePageTitle } from "../hooks/usePageTitle.js";
 
 export default function OrderSuccess() {
+  usePageTitle("Order confirmed");
     const { orderId } = useParams();
     const location = useLocation();
     const navigate = useNavigate();
