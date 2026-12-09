@@ -1,4 +1,4 @@
-import { action } from "./_generated/server";
+import { action, internalAction } from "./_generated/server";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 
@@ -139,22 +139,38 @@ export const refundTransaction = action({
   },
 });
 
+async function deleteNabooPayTransaction(orderId: string) {
+  const response = await fetch(`${NABOOPAY_API_URL}/${encodeURIComponent(orderId)}`, {
+    method: "DELETE",
+    headers: {
+      "Accept": "application/json",
+      "Authorization": `Bearer ${getToken()}`,
+    },
+  });
+
+  if (!response.ok) {
+    throw new Error(`Failed to delete transaction: ${response.statusText}`);
+  }
+
+  return await response.json();
+}
+
 export const deleteTransaction = action({
   args: { orderId: v.string(), adminToken: v.string() },
   handler: async (ctx, args) => {
     await requireAdmin(ctx, args.adminToken, ["orders"]);
-    const response = await fetch(`${NABOOPAY_API_URL}/${encodeURIComponent(args.orderId)}`, {
-      method: "DELETE",
-      headers: {
-        "Accept": "application/json",
-        "Authorization": `Bearer ${getToken()}`,
-      },
-    });
+    return await deleteNabooPayTransaction(args.orderId);
+  },
+});
 
-    if (!response.ok) {
-      throw new Error(`Failed to delete transaction: ${response.statusText}`);
+// Best effort: used when an order moves onto an invoice so the member can no longer pay it.
+export const deleteTransactionInternal = internalAction({
+  args: { naboopayOrderId: v.string() },
+  handler: async (_ctx, args) => {
+    try {
+      await deleteNabooPayTransaction(args.naboopayOrderId);
+    } catch (err) {
+      console.error("Could not delete NabooPay transaction", args.naboopayOrderId, err);
     }
-
-    return await response.json();
   },
 });

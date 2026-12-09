@@ -27,16 +27,19 @@ export default function OrderSuccess() {
     const isConfirmed = order?.status === "Paid";
     const isPending = order?.status === "Pending Payment";
     const isExpired = order?.status === "Expired" || order?.status === "Cancelled" || order?.status === "Failed";
+    const isGroupOrder = !!order?.groupOrder || order?.status === "Invoiced";
     const orderNotFound = order === null;
 
-    const orderStatus = isManualPayment
+    const orderStatus = isGroupOrder ? "Added to group order"
+        : isManualPayment
         ? "Pending Verification"
         : isConfirmed ? "Paid"
         : isPending ? "Confirming Payment..."
         : isExpired ? order?.status
         : order?.status ?? "Loading...";
 
-    const statusColor = isManualPayment
+    const statusColor = isGroupOrder ? "bg-blue-50 text-blue-600 border-blue-100"
+        : isManualPayment
         ? "bg-brand-orange/5 text-brand-orange border-brand-orange/10"
         : isConfirmed ? "bg-green-50 text-green-600 border-green-100"
         : isPending ? "bg-yellow-50 text-yellow-600 border-yellow-100"
@@ -52,11 +55,11 @@ export default function OrderSuccess() {
 
     useEffect(() => {
         if (cartCleared.current) return;
-        if (isConfirmed || isManualPayment) {
+        if (isConfirmed || isManualPayment || isGroupOrder) {
             clear();
             cartCleared.current = true;
         }
-    }, [isConfirmed, isManualPayment, clear]);
+    }, [isConfirmed, isManualPayment, isGroupOrder, clear]);
 
     useEffect(() => {
         if (!isConfirmed && !isManualPayment) return;
@@ -91,7 +94,7 @@ export default function OrderSuccess() {
             </div>
 
             <div className="max-w-2xl w-full bg-white rounded-[3rem] p-12 text-center shadow-2xl shadow-black/[0.03] border border-gray-100 relative z-10 animate-in fade-in zoom-in duration-700">
-                {(isConfirmed || isManualPayment) ? (
+                {(isConfirmed || isManualPayment || isGroupOrder) ? (
                     <div className="w-24 h-24 bg-green-50 rounded-[2rem] flex items-center justify-center mx-auto mb-10 shadow-lg shadow-green-500/10">
                         <CheckCircle2 size={48} className="text-green-500 animate-in bounce-in duration-700" />
                     </div>
@@ -110,10 +113,14 @@ export default function OrderSuccess() {
                 )}
 
                 <h1 className="text-4xl sm:text-5xl font-[900] text-brand-navy tracking-tight mb-4">
-                    {isConfirmed || isManualPayment ? "Payment Successful!" : isPending ? "Confirming Payment..." : isExpired ? "Payment Failed" : "Checking Payment..."}
+                    {isGroupOrder ? "Order Received!" : isConfirmed || isManualPayment ? "Payment Successful!" : isPending ? "Confirming Payment..." : isExpired ? "Payment Failed" : "Checking Payment..."}
                 </h1>
                 <p className="text-gray-500 text-lg mb-10 font-medium">
-                    {isConfirmed
+                    {isGroupOrder
+                        ? order?.groupOrder?.entityName
+                            ? `Your order was added to ${order.groupOrder.entityName}'s group order.`
+                            : "Your order was added to the group order."
+                        : isConfirmed
                         ? "Your payment has been confirmed. Your order is being processed."
                         : isPending
                         ? "We're waiting for payment confirmation from your provider. This usually takes a few seconds."
@@ -133,7 +140,9 @@ export default function OrderSuccess() {
                 </div>
 
                 <div className="text-sm text-gray-400 mb-12 space-y-2 font-medium italic">
-                    {isManualPayment ? (
+                    {isGroupOrder ? (
+                        <p>Nothing to pay now. The group will be invoiced for all its orders.</p>
+                    ) : isManualPayment ? (
                         <>
                             <p>Next Steps: Our dedicated team will verify your payment screenshot.</p>
                             <p>Once confirmed, your items will be prepared for delivery/pickup.</p>

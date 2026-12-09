@@ -1,4 +1,4 @@
-import { mutation, query, internalQuery } from "./_generated/server";
+import { mutation, query, internalQuery, internalMutation } from "./_generated/server";
 import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 
@@ -14,9 +14,14 @@ export const ALL_PERMISSIONS = [
     "hero",
     "delete",
     "users",
+    "invoices",
 ] as const;
 
 export type Permission = (typeof ALL_PERMISSIONS)[number];
+
+export function roleFor(permissions: string[]): "manager" | "partner" {
+    return ALL_PERMISSIONS.every((p) => permissions.includes(p)) ? "manager" : "partner";
+}
 
 function generateToken(): string {
     const bytes = crypto.getRandomValues(new Uint8Array(32));
@@ -133,7 +138,7 @@ export const login = mutation({
             return {
                 token,
                 expiresAt,
-                role: user.permissions.length === ALL_PERMISSIONS.length ? "manager" : "partner",
+                role: roleFor(user.permissions),
                 permissions: user.permissions,
                 userName: user.name,
                 userEmail: user.email,
@@ -178,11 +183,12 @@ export const verifyToken = query({
         const session = await getSession(ctx, args.token);
         if (!session) return { valid: false, reason: "Session not found or expired" };
 
+        const permissions = session.permissions ?? [...ALL_PERMISSIONS];
         return {
             valid: true,
             expiresAt: session.expiresAt,
-            role: session.role ?? "manager",
-            permissions: session.permissions ?? [...ALL_PERMISSIONS],
+            role: session.adminUserId ? roleFor(permissions) : (session.role ?? "manager"),
+            permissions,
         };
     },
 });
@@ -284,7 +290,7 @@ function assertKnownPermissions(perms: string[]) {
 
 // ── Audit logging ──
 
-async function getActorInfo(ctx: any, token: string): Promise<{ actor: string; actorEmail?: string }> {
+export async function getActorInfo(ctx: any, token: string): Promise<{ actor: string; actorEmail?: string }> {
     const session = await getSession(ctx, token);
     if (!session) return { actor: "unknown" };
     if (session.adminUserId) {
@@ -440,5 +446,24 @@ export const deleteAdminUser = mutation({
         const user = await ctx.db.get(args.id);
         await ctx.db.delete(args.id);
         await logAudit(ctx, args.adminToken, "user.delete", user?.email ?? args.id, `Deleted user "${user?.name}"`);
+    },
+});
+
+// Run once right after deploying the invoices feature (npx convex run auth:grantInvoicesToFullAdmins); until then full named admins are reported as partner.
+// One-off migration: named accounts that held every previous permission also get "invoices".
+export const grantInvoicesToFullAdmins = internalMutation({
+    args: {},
+    handler: async (ctx) => {
+        const previous = ALL_PERMISSIONS.filter((p) => p !== "invoices");
+        const users = await ctx.db.query("adminUsers").collect();
+        let count = 0;
+        for (const user of users) {
+            if (user.permissions.includes("invoices")) continue;
+            if (previous.every((p) => user.permissions.includes(p))) {
+                await ctx.db.patch(user._id, { permissions: [...user.permissions, "invoices"] });
+                count++;
+            }
+        }
+        return count;
     },
 });

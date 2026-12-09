@@ -162,6 +162,54 @@ Pending Payment → Paid → Processing → Shipped → Delivered
 
 ---
 
+## Group invoices
+
+Bulk orders for a club or department: the admin creates an invoice, members enter its code at checkout, and the entity pays once. Code: `convex/invoices.ts`, `convex/invoiceMath.ts`, `src/pages/admin/Invoices.jsx`, `InvoiceDetail.jsx`, `src/utils/invoicePdf.js`.
+
+### Lifecycle
+
+```
+Open -> Issued -> Paid
+  \________\_____> Cancelled
+```
+
+- **Open**: the 6-character code (alphabet `ABCDEFGHJKMNPQRSTUVWXYZ23456789`) accepts orders. Closes automatically at `closesAt` (hourly cron and at checkout) or when `maxItems` is reached.
+- **Issued**: code dead; adjustments, entity details and due date (default issue date + 14 days) still editable; can be reopened.
+- **Paid**: read-only. Linked orders still `Invoiced` become `Paid`, post-payment hooks (referral/coupon) run, and `paidSnapshot` is stored.
+- **Cancelled**: read-only. Orders placed through the code become `Cancelled`; manually linked orders are restored to their `preInvoiceStatus`.
+- Every action writes an audit log: `invoice.create|update|close|reopen|paid|cancel|add_order|remove_order`.
+
+### Checkout and code lookup
+
+- `invoices.checkCode` returns `{ entityName }` or `{ error }` (it does not throw, so failed-guess counts persist). `checkout.placeOrder` calls it first.
+- Global limit: 50 failed codes per hour; after that every lookup is refused for the rest of the hour.
+- Group orders skip NabooPay, get status `Invoiced`, `paymentMethod: "invoice"`, and referral/coupon are rejected. They are never expired by the hourly cron.
+
+### Money rules
+
+- All amounts are whole CFA. Percent adjustments apply to the merchandise base (item lines + logo fees - member discounts, excluding delivery) and are rounded with `Math.round`; applied in list order; never to delivery or other adjustments.
+- Invoice total = orders total + fees - discounts; must be > 0 to issue.
+- Cost uses current `buyingPrice`; items without one are counted as unknown, never guessed. Cost and profit are only returned to `invoices` holders.
+- `orders.updateOrderItems` recomputes logo fees under the current pricing rule.
+- Dashboard counts paid invoices' `paidSnapshot.adjustmentsTotal` in revenue/profit (on `paidAt`); orders linked to an unpaid invoice are not counted as revenue.
+
+### Locks on linked orders
+
+- Linked orders cannot be set to Paid, Refunded or Pending Payment by hand, gifted, deleted, or cleared with `clearAllOrders`. `updateOrderItems` is blocked once the invoice is Paid.
+- No production before payment: linked orders cannot move to Processing/Shipped/Delivered until the invoice is Paid.
+- Manual linking only accepts Pending Payment, Expired and Failed orders.
+- Webhook: NabooPay `paid` for an invoiced order before the invoice is paid unlinks it and marks it Paid; after the invoice is paid it stays linked and logs `invoice.paid_twice` ("refund the member").
+
+### PDF
+
+jsPDF + jspdf-autotable, loaded with `import()` from admin code only. Amounts use an ASCII formatter with comma separators ("292,550 CFA") because the fr-FR `formatPrice` emits narrow no-break spaces jsPDF cannot render; negatives use "-". Watermark DRAFT while open, PAID / CANCELLED stamps. File name `INV-2026-0001_<entity-slug>.pdf`.
+
+### Permissions
+
+New permission `invoices`. View needs `invoices` or `orders`; all changes need `invoices`. After deploy run `auth:grantInvoicesToFullAdmins` once, immediately, or full named admins show as partner. See `docs/DEPLOY_INVOICES.md`.
+
+---
+
 ## Currency
 
 All prices are in **West African CFA (XOF)**. Formatted via `formatPrice()` utility:

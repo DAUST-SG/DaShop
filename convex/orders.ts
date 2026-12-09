@@ -3,6 +3,7 @@ import { internal } from "./_generated/api";
 import { v, ConvexError } from "convex/values";
 import { verifyManagerToken, logAudit, requirePermission, verifyAnyPermission } from "./auth";
 import { getSessionUser } from "./customerSessions";
+import { findOpenInvoiceByCode, issueInvoice } from "./invoices";
 import {
   REFERRAL_PERCENT,
   assertValidQty,
@@ -96,6 +97,7 @@ export const checkoutArgs = {
   sessionToken: v.optional(v.string()),
   referralCode: v.optional(v.string()),
   couponApplied: v.optional(v.boolean()),
+  invoiceCode: v.optional(v.string()),
 };
 
 // Creates a "Pending Payment" order with every amount computed on the server, and
@@ -116,6 +118,9 @@ export const createOrder = internalMutation({
     }
     if (args.items.length === 0 || args.items.length > 50) {
       throw new ConvexError("Your cart is empty or too large.");
+    }
+    if (args.invoiceCode && (args.referralCode || args.couponApplied)) {
+      throw new ConvexError("Referral codes and coupons can't be used on a group order.");
     }
     if (args.referralCode && args.couponApplied) {
       throw new ConvexError("Cannot use both a referral code and a coupon on the same order.");
@@ -173,6 +178,18 @@ export const createOrder = internalMutation({
       };
     }));
 
+    // Group order: resolve the open invoice and enforce its item limit.
+    const groupInvoice = args.invoiceCode ? await findOpenInvoiceByCode(ctx, args.invoiceCode, Date.now()) : null;
+    const cartQty = priced.reduce((sum, p) => sum + p.stored.qty, 0);
+    let linkedQty = 0;
+    if (groupInvoice) {
+      const linked = await ctx.db.query("orders").withIndex("by_invoice", (q) => q.eq("invoiceId", groupInvoice._id)).collect();
+      linkedQty = linked.reduce((sum, o) => sum + o.items.reduce((s2, i) => s2 + i.qty, 0), 0);
+      if (groupInvoice.maxItems !== undefined && linkedQty + cartQty > groupInvoice.maxItems) {
+        throw new ConvexError("This group order is full.");
+      }
+    }
+
     // Buyer, referral and coupon checks. The buyer comes from the login session.
     let buyer = null;
     if (args.sessionToken) {
@@ -225,6 +242,29 @@ export const createOrder = internalMutation({
 
     const orderId = generateOrderId();
     const now = Date.now();
+    if (groupInvoice) {
+      await ctx.db.insert("orders", {
+        orderId,
+        customer: { name, phone, location },
+        items: priced.map((p) => p.stored),
+        subtotal: totals.subtotal,
+        logoFees: totals.logoFees,
+        deliveryFee: totals.deliveryFee,
+        total: totals.total,
+        paymentMethod: "invoice",
+        status: "Invoiced",
+        statusHistory: [{ status: "Invoiced", timestamp: now }],
+        createdAt: now,
+        referralTracked: false,
+        invoiceId: groupInvoice._id,
+        invoiceSource: "code",
+        ...(buyer ? { buyerUserId: buyer._id as string } : {}),
+      });
+      if (groupInvoice.maxItems !== undefined && linkedQty + cartQty === groupInvoice.maxItems) {
+        await issueInvoice(ctx, groupInvoice, now);
+      }
+      return { orderId, invoiced: true as const, customer: { name, phone }, total: totals.total, paymentLines: [] as { name: string; price: number; qty: number }[] };
+    }
     await ctx.db.insert("orders", {
       orderId,
       customer: { name, phone, location },
@@ -252,7 +292,7 @@ export const createOrder = internalMutation({
       ...(totals.couponDiscount > 0 ? [{ name: `Coupon Discount (-${couponPercent}%)`, price: -totals.couponDiscount, qty: 1 }] : []),
     ];
 
-    return { orderId, customer: { name, phone }, total: totals.total, paymentLines };
+    return { orderId, invoiced: false as const, customer: { name, phone }, total: totals.total, paymentLines };
   },
 });
 
@@ -296,6 +336,52 @@ export const markOrderFailed = internalMutation({
   },
 });
 
+// Referral / coupon side effects of an order becoming Paid. Runs once per order.
+export async function runPostPaymentHooks(ctx: any, order: any): Promise<void> {
+  if (order.referralTracked) return;
+  await ctx.db.patch(order._id, { referralTracked: true });
+  if (order.referralCode) {
+    await ctx.runMutation(internal.referrals.trackReferral, {
+      referralCode: order.referralCode,
+      buyerUserId: order.buyerUserId,
+    });
+  }
+  if (order.couponApplied && order.buyerUserId) {
+    const buyerIdAsId = order.buyerUserId as any;
+    await ctx.runMutation(internal.referrals.redeemCoupon, {
+      userId: buyerIdAsId,
+    });
+  }
+}
+
+const PAID_INVOICE_STATUSES = ["Paid", "Processing", "Shipped", "Delivered"];
+
+// Throws if the order belongs to an invoice that does not allow this change.
+export async function assertInvoiceAllows(
+  ctx: any,
+  order: any,
+  change: "status" | "gift" | "delete" | "items",
+  newStatus?: string,
+): Promise<void> {
+  if (!order?.invoiceId) return;
+  const invoice = await ctx.db.get(order.invoiceId);
+  if (!invoice) return;
+  const paid = invoice.status === "paid";
+  if (change === "gift" || change === "delete") {
+    throw new ConvexError(`Order ${order.orderId} belongs to invoice ${invoice.number}; remove it from the invoice first.`);
+  }
+  if (change === "items") {
+    if (paid) throw new ConvexError(`Order ${order.orderId} belongs to a paid invoice and can no longer be edited.`);
+    return;
+  }
+  if (!paid) {
+    throw new ConvexError(`This order belongs to invoice ${invoice.number}; change it from the invoice.`);
+  }
+  if (!newStatus || !PAID_INVOICE_STATUSES.includes(newStatus)) {
+    throw new ConvexError(`Order ${order.orderId} belongs to paid invoice ${invoice.number}; it can only be moved to Paid, Processing, Shipped or Delivered.`);
+  }
+}
+
 export const updateByNabooPayId = internalMutation({
   args: {
     naboopayOrderId: v.string(),
@@ -319,6 +405,37 @@ export const updateByNabooPayId = internalMutation({
       });
       return;
     }
+    const paidStatus = args.status === "paid" || args.status === "paid_and_blocked";
+    if (order.invoiceId) {
+      const invoice = await ctx.db.get(order.invoiceId);
+      if (!paidStatus) return;
+      if (invoice?.status === "paid") {
+        await ctx.db.insert("auditLogs", {
+          action: "invoice.paid_twice",
+          actor: "system",
+          target: order.orderId,
+          details: `Order ${order.orderId} was paid on NabooPay but invoice ${invoice.number} is already paid — refund the member`,
+          timestamp: Date.now(),
+        });
+        return;
+      }
+      await ctx.db.patch(order._id, {
+        invoiceId: undefined,
+        invoiceSource: undefined,
+        preInvoiceStatus: undefined,
+        status: "Paid",
+        statusHistory: [...(order.statusHistory ?? []), { status: "Paid", timestamp: Date.now() }],
+      });
+      await runPostPaymentHooks(ctx, order);
+      await ctx.db.insert("auditLogs", {
+        action: "invoice.order_paid_directly",
+        actor: "system",
+        target: order.orderId,
+        details: `Order ${order.orderId} was paid directly on NabooPay and removed from invoice ${invoice?.number ?? ""}`.trim(),
+        timestamp: Date.now(),
+      });
+      return;
+    }
     let status = "Pending Payment";
     if (args.status === "paid" || args.status === "paid_and_blocked") {
       status = "Paid";
@@ -331,23 +448,11 @@ export const updateByNabooPayId = internalMutation({
       statusHistory: [...history, { status, timestamp: Date.now() }],
     });
 
-    if (status === "Paid" && !order.referralTracked) {
-      await ctx.db.patch(order._id, { referralTracked: true });
-      if (order.referralCode) {
-        await ctx.runMutation(internal.referrals.trackReferral, {
-          referralCode: order.referralCode,
-          buyerUserId: order.buyerUserId,
-        });
-      }
-      if (order.couponApplied && order.buyerUserId) {
-        const buyerIdAsId = order.buyerUserId as any;
-        await ctx.runMutation(internal.referrals.redeemCoupon, {
-          userId: buyerIdAsId,
-        });
-      }
-    }
+    if (status === "Paid") await runPostPaymentHooks(ctx, order);
   },
 });
+
+const INVOICED_ONLY_MESSAGE = "Orders become Invoiced only by joining an invoice.";
 
 export const updateStatus = mutation({
   args: {
@@ -357,7 +462,9 @@ export const updateStatus = mutation({
   },
   handler: async (ctx, args) => {
     await requirePermission(ctx, args.adminToken, "orders");
+    if (args.status === "Invoiced") throw new ConvexError(INVOICED_ONLY_MESSAGE);
     const order = await ctx.db.get(args.id);
+    await assertInvoiceAllows(ctx, order, "status", args.status);
     const history = order?.statusHistory ?? [];
     await ctx.db.patch(args.id, {
       status: args.status,
@@ -375,7 +482,11 @@ export const bulkUpdateStatus = mutation({
   },
   handler: async (ctx, args) => {
     await requirePermission(ctx, args.adminToken, "orders");
+    if (args.status === "Invoiced") throw new ConvexError(INVOICED_ONLY_MESSAGE);
     const now = Date.now();
+    for (const id of args.ids) {
+      await assertInvoiceAllows(ctx, await ctx.db.get(id), "status", args.status);
+    }
     await Promise.all(args.ids.map(async (id) => {
       const order = await ctx.db.get(id);
       const history = order?.statusHistory ?? [];
@@ -397,6 +508,7 @@ export const toggleGift = mutation({
   handler: async (ctx, args) => {
     await requirePermission(ctx, args.adminToken, "orders");
     const order = await ctx.db.get(args.id);
+    await assertInvoiceAllows(ctx, order, "gift");
     await ctx.db.patch(args.id, { isGift: args.isGift });
     await logAudit(ctx, args.adminToken, args.isGift ? "order.mark_gift" : "order.unmark_gift", order?.orderId ?? args.id);
   },
@@ -438,12 +550,15 @@ export const updateOrderItems = mutation({
     }
     const order = await ctx.db.get(args.id);
     if (!order) throw new Error("Order not found");
+    await assertInvoiceAllows(ctx, order, "items");
     const newSubtotal = args.items.reduce((sum, it) => sum + it.price * it.qty, 0);
+    const newLogoFees = args.items.reduce((sum, it) => sum + logoFeePerUnit(it) * it.qty, 0);
     const discount = (order.referralDiscount || 0) + (order.couponDiscount || 0);
-    const newTotal = newSubtotal + (order.deliveryFee || 0) - discount;
+    const newTotal = newSubtotal + newLogoFees + (order.deliveryFee || 0) - discount;
     await ctx.db.patch(args.id, {
       items: args.items,
       subtotal: newSubtotal,
+      logoFees: newLogoFees,
       total: newTotal,
     });
     await logAudit(ctx, args.adminToken, "order.edit_items", order.orderId, `${args.items.length} items, new total ${newTotal}`);
@@ -461,6 +576,7 @@ export const deleteOrder = mutation({
       throw new Error("Unauthorized - Manager access required");
     }
     const order = await ctx.db.get(args.id);
+    await assertInvoiceAllows(ctx, order, "delete");
     await ctx.db.delete(args.id);
     await logAudit(ctx, args.adminToken, "order.delete", order?.orderId ?? args.id);
   },
@@ -475,9 +591,11 @@ export const clearAllOrders = mutation({
     if (!isAuthorized) {
       throw new Error("Unauthorized - Manager access required");
     }
-    const orders = await ctx.db.query("orders").collect();
+    const all = await ctx.db.query("orders").collect();
+    const orders = all.filter((order) => !order.invoiceId);
+    const kept = all.length - orders.length;
     await Promise.all(orders.map((order) => ctx.db.delete(order._id)));
-    await logAudit(ctx, args.adminToken, "order.clear_all", `${orders.length} orders`, "Cleared all orders");
+    await logAudit(ctx, args.adminToken, "order.clear_all", `${orders.length} orders`, `Cleared all orders${kept ? `, ${kept} linked orders kept` : ""}`);
   },
 });
 
@@ -489,11 +607,13 @@ export const getByOrderIdPublic = query({
       .withIndex("by_orderId", (q) => q.eq("orderId", args.orderId))
       .first();
     if (!order) return null;
+    const invoice = order.invoiceId ? await ctx.db.get(order.invoiceId) : null;
     return {
       orderId: order.orderId,
       status: order.status,
       total: order.total,
       createdAt: order.createdAt,
+      groupOrder: invoice ? { entityName: invoice.entity.name } : null,
     };
   },
 });

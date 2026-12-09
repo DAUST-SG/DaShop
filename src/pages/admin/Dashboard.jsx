@@ -19,15 +19,21 @@ import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 
 import { formatPrice } from "../../utils/format.js";
 import LoadingSpinner from "../../components/ui/LoadingSpinner";
 import { useAdmin } from "../../context/AdminContext";
+import { isRevenueOrder, invoiceAdjustmentsInRange } from "../../utils/revenue.js";
 
 export default function AdminDashboard() {
-    const { adminToken } = useAdmin();
+    const { adminToken, hasPermission } = useAdmin();
     const products = useQuery(api.products.list);
     const orders = useQuery(api.orders.list, adminToken ? { adminToken } : "skip");
 
+    const canSeeInvoices = !!adminToken && (hasPermission ? hasPermission("dashboard") : true);
+    const invoiceSummary = useQuery(api.invoices.dashboardSummary, canSeeInvoices ? { adminToken } : "skip");
+    const paidInvoices = useMemo(() => invoiceSummary?.paid ?? [], [invoiceSummary]);
+    const unpaidSet = useMemo(() => new Set(invoiceSummary?.unpaidInvoiceIds ?? []), [invoiceSummary]);
+
     const [period, setPeriod] = useState("all");
 
-    const isLoading = products === undefined || (adminToken ? orders === undefined : false);
+    const isLoading = products === undefined || (adminToken ? orders === undefined : false) || (canSeeInvoices && invoiceSummary === undefined);
     // If no admin token (or orders query was skipped), treat as empty
     const allOrders = orders ?? [];
 
@@ -41,6 +47,12 @@ export default function AdminDashboard() {
     const ordersData = useMemo(() =>
         periodStart === 0 ? allOrders : allOrders.filter(o => o.createdAt >= periodStart),
         [allOrders, periodStart]
+    );
+
+    // Fees/discounts from paid invoices, counted once and shared by every revenue figure
+    const invoiceAdjustments = useMemo(
+        () => invoiceAdjustmentsInRange(paidInvoices, periodStart, Infinity),
+        [paidInvoices, periodStart]
     );
 
     const activeProducts = useMemo(() =>
@@ -61,12 +73,11 @@ export default function AdminDashboard() {
             }
         }
 
-        const CONFIRMED_STATUSES = ["Paid", "Processing", "Shipped", "Delivered"];
-        let totalRevenue = 0;
+        let totalRevenue = invoiceAdjustments;
         let totalCost = 0;
 
         for (const order of ordersData) {
-            if (!CONFIRMED_STATUSES.includes(order.status) || order.isGift) continue;
+            if (!isRevenueOrder(order, unpaidSet)) continue;
             totalRevenue += order.total || 0;
             for (const item of order.items || []) {
                 if (item.isProductSet && item.setProducts) {
@@ -83,14 +94,13 @@ export default function AdminDashboard() {
 
         const totalProfit = totalRevenue - totalCost;
         const margin = totalRevenue > 0 ? Math.round((totalProfit / totalRevenue) * 100) : 0;
-        return { totalProfit, totalCost, margin };
-    }, [products, ordersData]);
+        return { totalProfit, totalCost, totalRevenue, margin };
+    }, [products, ordersData, unpaidSet, invoiceAdjustments]);
 
     const stats = useMemo(() => {
         if (!products) return [];
 
-        const CONFIRMED_STATUSES = ["Paid", "Processing", "Shipped", "Delivered"];
-        const totalRevenue = ordersData.filter(o => CONFIRMED_STATUSES.includes(o.status) && !o.isGift).reduce((sum, order) => sum + (order?.total || 0), 0);
+        const totalRevenue = profitData.totalRevenue;
         const activeOrders = ordersData.filter(o => o.status === "Processing" || o.status === "Shipped").length;
         const totalProducts = activeProducts.length;
         const completedOrders = ordersData.filter(o => o.status === "Delivered").length;
@@ -123,17 +133,17 @@ export default function AdminDashboard() {
             d.setHours(0, 0, 0, 0);
             const dayStart = d.getTime();
             const dayEnd = dayStart + 86400000;
-            const CONFIRMED = ["Paid", "Processing", "Shipped", "Delivered"];
             const revenue = ordersData
-                .filter(o => o.createdAt >= dayStart && o.createdAt < dayEnd && CONFIRMED.includes(o.status) && !o.isGift)
-                .reduce((sum, o) => sum + (o.total || 0), 0);
+                .filter(o => o.createdAt >= dayStart && o.createdAt < dayEnd && isRevenueOrder(o, unpaidSet))
+                .reduce((sum, o) => sum + (o.total || 0), 0)
+                + invoiceAdjustmentsInRange(paidInvoices, dayStart, dayEnd);
             return {
                 day: d.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
                 revenue,
                 isToday: i === days - 1
             };
         });
-    }, [ordersData]);
+    }, [ordersData, unpaidSet, paidInvoices]);
 
     const topCategories = useMemo(() => {
         if (!activeProducts.length) return [];
@@ -147,14 +157,13 @@ export default function AdminDashboard() {
 
     const itemsSoldByProduct = useMemo(() => {
         if (!products) return [];
-        const CONFIRMED = ["Paid", "Processing", "Shipped", "Delivered"];
         const soldMap = {};
         const grossMap = {};
         const actualMap = {};
         const nameMap = {};
 
         for (const order of ordersData) {
-            if (!CONFIRMED.includes(order.status) || order.isGift) continue;
+            if (!isRevenueOrder(order, unpaidSet)) continue;
             const totalDiscount = (order.discount || 0) + (order.referralDiscount || 0) + (order.couponDiscount || 0);
             const orderSubtotal = order.subtotal || 0;
 
@@ -187,7 +196,7 @@ export default function AdminDashboard() {
                 };
             })
             .sort((a, b) => b.qty - a.qty);
-    }, [products, ordersData]);
+    }, [products, ordersData, unpaidSet]);
 
     const exportItemsSoldCSV = () => {
         const headers = ["Product", "Qty Sold", "Gross Revenue (CFA)", "Discounts (CFA)", "Actual Revenue (CFA)"];
@@ -309,7 +318,7 @@ export default function AdminDashboard() {
                     <div className="bg-gray-50 rounded-[2rem] p-7 space-y-2">
                         <p className="text-[10px] font-black uppercase tracking-[0.2em] text-gray-400">Total Revenue</p>
                         <p className="text-3xl font-[900] text-brand-navy tracking-tighter">
-                            {formatPrice(ordersData.filter(o => ["Paid","Processing","Shipped","Delivered"].includes(o.status) && !o.isGift).reduce((s,o) => s + (o.total||0), 0))}
+                            {formatPrice(profitData.totalRevenue)}
                         </p>
                         <p className="text-xs text-gray-400 font-bold">Selling price × qty</p>
                     </div>

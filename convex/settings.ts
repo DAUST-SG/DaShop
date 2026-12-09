@@ -1,5 +1,5 @@
 import { query, mutation } from "./_generated/server";
-import { v } from "convex/values";
+import { v, ConvexError } from "convex/values";
 import { logAudit, requirePermission } from "./auth";
 
 const mediaItem = v.object({
@@ -94,5 +94,29 @@ export const updateHeroMedia = mutation({
             await ctx.db.insert("siteSettings", { heroMedia: args.heroMedia });
         }
         await logAudit(ctx, args.adminToken, "settings.hero_media", undefined, `${args.heroMedia.length} items`);
+    },
+});
+
+export const getInvoicePaymentInfo = query({
+    args: { adminToken: v.string() },
+    handler: async (ctx, args) => {
+        await requirePermission(ctx, args.adminToken, "invoices", "orders");
+        const settings = await ctx.db.query("siteSettings").first();
+        return settings?.invoicePaymentInfo ?? "";
+    },
+});
+
+export const updateInvoicePaymentInfo = mutation({
+    args: { adminToken: v.string(), text: v.string() },
+    handler: async (ctx, args) => {
+        await requirePermission(ctx, args.adminToken, "invoices");
+        if (args.text.length > 1000) throw new ConvexError("Payment info must be 1000 characters or fewer.");
+        const existing = await ctx.db.query("siteSettings").first();
+        if (existing) {
+            await ctx.db.patch(existing._id, { invoicePaymentInfo: args.text });
+        } else {
+            await ctx.db.insert("siteSettings", { invoicePaymentInfo: args.text });
+        }
+        await logAudit(ctx, args.adminToken, "settings.invoice_payment_info", undefined, `${args.text.length} chars`);
     },
 });

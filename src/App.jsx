@@ -45,12 +45,20 @@ import AdminOrders from "./pages/admin/Orders";
 import AdminHeroSettings from "./pages/admin/HeroSettings";
 import AdminMedia from "./pages/admin/Media";
 import AdminUsers from "./pages/admin/Users";
+import AdminInvoices from "./pages/admin/Invoices";
+import AdminInvoiceDetail from "./pages/admin/InvoiceDetail";
 import AuditLog from "./pages/admin/AuditLog";
 import SalesDashboard from "./pages/SalesDashboard";
 
 function ManagerOnlyRoute({ children }) {
   const { adminRole } = useAdmin();
   if (adminRole === "partner") return <Navigate to="/admin/orders" replace />;
+  return children;
+}
+
+function PermissionRoute({ anyOf, children }) {
+  const { hasPermission } = useAdmin();
+  if (!anyOf.some((p) => hasPermission(p))) return <Navigate to="/admin/orders" replace />;
   return children;
 }
 
@@ -105,6 +113,8 @@ export default function App() {
             <Route path="product-sets" element={<ManagerOnlyRoute><AdminProductSets /></ManagerOnlyRoute>} />
             <Route path="collections" element={<ManagerOnlyRoute><AdminCollections /></ManagerOnlyRoute>} />
             <Route path="orders" element={<AdminOrders />} />
+            <Route path="invoices" element={<PermissionRoute anyOf={["invoices", "orders"]}><AdminInvoices /></PermissionRoute>} />
+            <Route path="invoices/:id" element={<PermissionRoute anyOf={["invoices", "orders"]}><AdminInvoiceDetail /></PermissionRoute>} />
             <Route path="hero" element={<ManagerOnlyRoute><AdminHeroSettings /></ManagerOnlyRoute>} />
             <Route path="media" element={<ManagerOnlyRoute><AdminMedia /></ManagerOnlyRoute>} />
             <Route path="users" element={<ManagerOnlyRoute><AdminUsers /></ManagerOnlyRoute>} />
