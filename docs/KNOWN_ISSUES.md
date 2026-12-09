@@ -92,6 +92,18 @@ Profit calculation now looks up buying prices by `productId` instead of name str
 
 ---
 
+### 15. Group code rate limit can be exhausted by an attacker
+
+`invoices.checkCode` allows 50 failed codes per hour globally (mutations have no client IP). Someone submitting 50 bad codes blocks every group-order lookup for the rest of the hour. Codes are not guessable, so this is a nuisance, not a breach. Per-IP limiting would need an HTTP action.
+
+### 16. Invoice PDF uses ASCII "-" for negatives
+
+jsPDF standard fonts lack the typographic minus, so negatives print as "-" and amounts as "292,550 CFA" (not the site's fr-FR format).
+
+### 17. Convex 1.51.x needs Node 22+
+
+The lockfile resolves `convex` to 1.51.x; Vercel/CI must build on Node 22 or newer.
+
 ## Additional Improvements
 
 ### Audit Logging

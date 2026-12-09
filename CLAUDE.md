@@ -60,7 +60,8 @@ The app has two distinct sections with separate routing:
 - Named admin accounts (email + password, `adminUsers` table) with per-feature permissions, checked server-side in every admin function via `requirePermission()`
 - Legacy password-only login works only when `ADMIN_PASSWORD` / `PARTNER_PASSWORD` are set in the Convex dashboard (server env, NOT `VITE_` prefix). There are no default passwords.
 - Session tokens (30min expiry) with auto-refresh
-- Includes Dashboard (analytics), Products (CRUD), Collections (CRUD), Orders (fulfillment tracking)
+- Includes Dashboard (analytics), Products (CRUD), Collections (CRUD), Orders (fulfillment tracking), Invoices (group invoices, see `docs/BUSINESS_LOGIC.md`)
+- Permissions (`ALL_PERMISSIONS` in `convex/auth.ts`): `dashboard`, `products`, `product_sets`, `collections`, `orders`, `media`, `hero`, `delete`, `users`, `invoices`. Role `manager` = holds every permission, otherwise `partner` (so adding a permission demotes full admins until they are granted it; see `auth:grantInvoicesToFullAdmins`). Viewing invoices needs `invoices` or `orders`; every change needs `invoices`.
 
 ### State Management
 
@@ -91,12 +92,16 @@ The app has two distinct sections with separate routing:
 - `orders`: orderId, customer{name, phone, location}, items[productId, name, qty, price, frontLogo, backLogo, sideLogo, ...], subtotal, deliveryFee, total, status, createdAt
 - `adminSessions`: token (indexed), expiresAt, createdAt
 - `productSets`: name, description, products[], specialPrice, image, badge
+- `invoices`: number (`INV-YYYY-NNNN`), code (6 chars, index `by_code`), status (`open|issued|paid|cancelled`, index `by_status`), entity{name, contactName?, phone?, email?}, adjustments[], maxItems?, closesAt?, dueDate, notes?, timestamps, paidSnapshot?
+- `invoiceCodeAttempts`: single row rate-limiting wrong group-code guesses
+- `orders` also carry `invoiceId?` (index `by_invoice`), `invoiceSource?`, `preInvoiceStatus?`; status `Invoiced`, `paymentMethod: "invoice"`; `siteSettings.invoicePaymentInfo?` holds payment details printed on invoices
 
 **Key Files:**
 - `convex/auth.ts`: Secure authentication system with session management
 - `convex/products.ts`: CRUD operations + image upload handlers (token-verified)
 - `convex/collections.ts`: Collection management (token-verified)
 - `convex/orders.ts`: Order creation and fulfillment tracking (token-verified)
+- `convex/invoices.ts` / `convex/invoiceMath.ts`: group invoice lifecycle and the pure money module (also used by the admin UI)
 - `convex/seed.ts` & `convex/seedCollections.ts`: Database seeders
 
 **Important Patterns:**
