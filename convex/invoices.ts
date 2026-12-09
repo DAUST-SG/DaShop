@@ -2,6 +2,7 @@ import { query, mutation, internalMutation } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { ConvexError, v } from "convex/values";
 import { getActorInfo, logAudit, requirePermission, verifyAnyPermission } from "./auth";
+import { runPostPaymentHooks } from "./orders";
 import { computeInvoice, formatInvoiceNumber, generateInvoiceCode, normalizeCode } from "./invoiceMath";
 
 const DAY_MS = 86400000;
@@ -296,6 +297,56 @@ export const cancel = mutation({
     },
 });
 
+export const markPaid = mutation({
+    args: { adminToken: v.string(), id: v.id("invoices") },
+    handler: async (ctx, args) => {
+        await requirePermission(ctx, args.adminToken, "invoices");
+        const invoice = await ctx.db.get(args.id);
+        if (!invoice) throw new Error("Invoice not found.");
+        if (!EDITABLE.includes(invoice.status)) throw new Error(`A ${invoice.status} invoice cannot be marked as paid.`);
+        const orders = await loadOrders(ctx, args.id);
+        if (orders.length === 0) throw new Error("Add at least one order first.");
+        const summary = computeInvoice(orders, invoice.adjustments);
+        if (summary.total <= 0) throw new Error("The invoice total must be greater than zero.");
+
+        const now = Date.now();
+        if (invoice.issuedAt === undefined) await ctx.db.patch(args.id, { issuedAt: now });
+        for (const order of orders) {
+            if (order.status !== "Invoiced") continue;
+            await ctx.db.patch(order._id, {
+                status: "Paid",
+                statusHistory: [...(order.statusHistory ?? []), { status: "Paid", timestamp: now }],
+            });
+            await runPostPaymentHooks(ctx, order);
+        }
+        await ctx.db.patch(args.id, {
+            status: "paid",
+            paidAt: now,
+            paidSnapshot: { ordersTotal: summary.ordersTotal, adjustmentsTotal: summary.adjustmentsTotal, total: summary.total },
+        });
+        await logAudit(ctx, args.adminToken, "invoice.paid", invoice.number, `Total ${summary.total}`);
+    },
+});
+
+export const dashboardSummary = query({
+    args: { adminToken: v.string() },
+    handler: async (ctx, args) => {
+        await requirePermission(ctx, args.adminToken, "dashboard");
+        const paid: { paidAt: number; adjustmentsTotal: number }[] = [];
+        for (const inv of await ctx.db.query("invoices").withIndex("by_status", (q) => q.eq("status", "paid")).collect()) {
+            if (inv.paidAt === undefined || !inv.paidSnapshot) continue;
+            paid.push({ paidAt: inv.paidAt, adjustmentsTotal: inv.paidSnapshot.adjustmentsTotal });
+        }
+        const unpaidInvoiceIds: string[] = [];
+        for (const status of EDITABLE) {
+            for (const inv of await ctx.db.query("invoices").withIndex("by_status", (q) => q.eq("status", status as any)).collect()) {
+                unpaidInvoiceIds.push(inv._id);
+            }
+        }
+        return { paid, unpaidInvoiceIds };
+    },
+});
+
 export const list = query({
     args: { adminToken: v.string() },
     handler: async (ctx, args) => {
@@ -327,10 +378,11 @@ export const get = query({
         if (!invoice) return null;
         const orders = await loadOrders(ctx, args.id);
         const summary = computeInvoice(orders, invoice.adjustments);
-        const canEdit = await verifyAnyPermission(ctx, args.adminToken, ["invoices"]);
+        const hasInvoices = await verifyAnyPermission(ctx, args.adminToken, ["invoices"]);
+        const canEdit = hasInvoices && EDITABLE.includes(invoice.status);
 
         let costLines: { qty: number; unitCost: number | null }[] | null = null;
-        if (canEdit) {
+        if (hasInvoices) {
             const productCost = new Map<string, number | null>();
             const unitCostOf = async (rawId: string | undefined): Promise<number | null> => {
                 if (!rawId) return null;
