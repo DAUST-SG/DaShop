@@ -290,7 +290,7 @@ function assertKnownPermissions(perms: string[]) {
 
 // ── Audit logging ──
 
-async function getActorInfo(ctx: any, token: string): Promise<{ actor: string; actorEmail?: string }> {
+export async function getActorInfo(ctx: any, token: string): Promise<{ actor: string; actorEmail?: string }> {
     const session = await getSession(ctx, token);
     if (!session) return { actor: "unknown" };
     if (session.adminUserId) {
@@ -449,6 +449,7 @@ export const deleteAdminUser = mutation({
     },
 });
 
+// Run once right after deploying the invoices feature (npx convex run auth:grantInvoicesToFullAdmins); until then full named admins are reported as partner.
 // One-off migration: named accounts that held every previous permission also get "invoices".
 export const grantInvoicesToFullAdmins = internalMutation({
     args: {},

@@ -1,0 +1,250 @@
+import { query, mutation, internalMutation } from "./_generated/server";
+import { v } from "convex/values";
+import { getActorInfo, logAudit, requirePermission, verifyAnyPermission } from "./auth";
+import { computeInvoice, formatInvoiceNumber, generateInvoiceCode } from "./invoiceMath";
+
+const DAY_MS = 86400000;
+const EDITABLE = ["open", "issued"];
+
+const adjustmentValidator = v.object({
+    id: v.string(),
+    label: v.string(),
+    kind: v.union(v.literal("discount"), v.literal("fee")),
+    mode: v.union(v.literal("fixed"), v.literal("percent")),
+    value: v.number(),
+});
+
+function cleanEntityName(name: string): string {
+    const trimmed = name.trim();
+    if (trimmed.length < 2 || trimmed.length > 100) {
+        throw new Error("Entity name must be 2-100 characters.");
+    }
+    return trimmed;
+}
+
+// Shared by close, the hourly cron and the pay/cancel flows: open -> issued.
+export async function issueInvoice(ctx: any, invoice: any, now: number) {
+    const patch: Record<string, number> = { issuedAt: now };
+    if (invoice.dueDate === undefined) patch.dueDate = now + 14 * DAY_MS;
+    await ctx.db.patch(invoice._id, { status: "issued", ...patch });
+}
+
+async function loadOrders(ctx: any, invoiceId: any) {
+    return await ctx.db.query("orders").withIndex("by_invoice", (q: any) => q.eq("invoiceId", invoiceId)).collect();
+}
+
+export const create = mutation({
+    args: {
+        adminToken: v.string(),
+        entity: v.object({
+            name: v.string(),
+            contactName: v.optional(v.string()),
+            phone: v.optional(v.string()),
+            email: v.optional(v.string()),
+        }),
+        maxItems: v.optional(v.number()),
+        closesAt: v.optional(v.number()),
+        dueDate: v.optional(v.number()),
+        notes: v.optional(v.string()),
+    },
+    handler: async (ctx, args) => {
+        await requirePermission(ctx, args.adminToken, "invoices");
+        const entity = { ...args.entity, name: cleanEntityName(args.entity.name) };
+        const now = Date.now();
+
+        let code = "";
+        for (let attempt = 0; attempt < 10; attempt++) {
+            const candidate = generateInvoiceCode(crypto.getRandomValues(new Uint8Array(6)));
+            const clash = await ctx.db.query("invoices").withIndex("by_code", (q) => q.eq("code", candidate)).first();
+            if (!clash) {
+                code = candidate;
+                break;
+            }
+        }
+        if (!code) throw new Error("Could not generate a unique invoice code. Try again.");
+
+        const year = new Date(now).getUTCFullYear();
+        const prefix = `INV-${year}-`;
+        const last = await ctx.db
+            .query("invoices")
+            .withIndex("by_number", (q) => q.gte("number", prefix).lt("number", `INV-${year + 1}-`))
+            .order("desc")
+            .first();
+        const seq = last ? parseInt(last.number.slice(prefix.length), 10) + 1 : 1;
+        const number = formatInvoiceNumber(year, seq);
+
+        const { actor } = await getActorInfo(ctx, args.adminToken);
+        const id = await ctx.db.insert("invoices", {
+            number,
+            code,
+            status: "open",
+            entity,
+            adjustments: [],
+            maxItems: args.maxItems,
+            closesAt: args.closesAt,
+            dueDate: args.dueDate,
+            notes: args.notes,
+            createdAt: now,
+            createdBy: actor,
+        });
+        await logAudit(ctx, args.adminToken, "invoice.create", number, `Created for "${entity.name}"`);
+        return { id, number, code };
+    },
+});
+
+export const update = mutation({
+    args: {
+        adminToken: v.string(),
+        id: v.id("invoices"),
+        entity: v.optional(v.object({
+            name: v.string(),
+            contactName: v.optional(v.string()),
+            phone: v.optional(v.string()),
+            email: v.optional(v.string()),
+        })),
+        maxItems: v.optional(v.number()),
+        closesAt: v.optional(v.number()),
+        dueDate: v.optional(v.number()),
+        notes: v.optional(v.string()),
+        adjustments: v.optional(v.array(adjustmentValidator)),
+    },
+    handler: async (ctx, args) => {
+        await requirePermission(ctx, args.adminToken, "invoices");
+        const invoice = await ctx.db.get(args.id);
+        if (!invoice) throw new Error("Invoice not found.");
+        if (!EDITABLE.includes(invoice.status)) throw new Error(`A ${invoice.status} invoice can no longer be edited.`);
+
+        const patch: Record<string, unknown> = {};
+        if (args.entity) patch.entity = { ...args.entity, name: cleanEntityName(args.entity.name) };
+        if (args.maxItems !== undefined) patch.maxItems = args.maxItems;
+        if (args.closesAt !== undefined) patch.closesAt = args.closesAt;
+        if (args.dueDate !== undefined) patch.dueDate = args.dueDate;
+        if (args.notes !== undefined) patch.notes = args.notes;
+        if (args.adjustments) {
+            patch.adjustments = args.adjustments.map((a) => {
+                const label = a.label.trim();
+                if (label.length < 1 || label.length > 60) throw new Error("Adjustment label must be 1-60 characters.");
+                if (!Number.isInteger(a.value) || a.value < 0) throw new Error("Adjustment value must be a non-negative whole number.");
+                if (a.mode === "percent" && a.value > 100) throw new Error("A percent adjustment cannot exceed 100.");
+                return { ...a, label };
+            });
+        }
+        await ctx.db.patch(args.id, patch);
+        await logAudit(ctx, args.adminToken, "invoice.update", invoice.number, `Updated: ${Object.keys(patch).join(", ") || "nothing"}`);
+    },
+});
+
+export const close = mutation({
+    args: { adminToken: v.string(), id: v.id("invoices") },
+    handler: async (ctx, args) => {
+        await requirePermission(ctx, args.adminToken, "invoices");
+        const invoice = await ctx.db.get(args.id);
+        if (!invoice) throw new Error("Invoice not found.");
+        if (invoice.status !== "open") throw new Error("Only an open invoice can be closed.");
+        await issueInvoice(ctx, invoice, Date.now());
+        await logAudit(ctx, args.adminToken, "invoice.close", invoice.number);
+    },
+});
+
+export const reopen = mutation({
+    args: { adminToken: v.string(), id: v.id("invoices") },
+    handler: async (ctx, args) => {
+        await requirePermission(ctx, args.adminToken, "invoices");
+        const invoice = await ctx.db.get(args.id);
+        if (!invoice) throw new Error("Invoice not found.");
+        if (invoice.status !== "issued") throw new Error("Only an issued invoice can be reopened.");
+        await ctx.db.patch(args.id, { status: "open" });
+        await logAudit(ctx, args.adminToken, "invoice.reopen", invoice.number);
+    },
+});
+
+export const list = query({
+    args: { adminToken: v.string() },
+    handler: async (ctx, args) => {
+        await requirePermission(ctx, args.adminToken, "invoices", "orders");
+        const invoices = await ctx.db.query("invoices").order("desc").collect();
+        return await Promise.all(invoices.map(async (inv) => {
+            const orders = await loadOrders(ctx, inv._id);
+            const summary = computeInvoice(orders, inv.adjustments);
+            return {
+                _id: inv._id,
+                number: inv.number,
+                entity: inv.entity,
+                status: inv.status,
+                code: inv.code,
+                createdAt: inv.createdAt,
+                orderCount: orders.length,
+                itemCount: summary.itemCount,
+                total: summary.total,
+            };
+        }));
+    },
+});
+
+export const get = query({
+    args: { adminToken: v.string(), id: v.id("invoices") },
+    handler: async (ctx, args) => {
+        await requirePermission(ctx, args.adminToken, "invoices", "orders");
+        const invoice = await ctx.db.get(args.id);
+        if (!invoice) return null;
+        const orders = await loadOrders(ctx, args.id);
+        const summary = computeInvoice(orders, invoice.adjustments);
+        const canEdit = await verifyAnyPermission(ctx, args.adminToken, ["invoices"]);
+
+        let costLines: { qty: number; unitCost: number | null }[] | null = null;
+        if (canEdit) {
+            const productCost = new Map<string, number | null>();
+            const unitCostOf = async (rawId: string | undefined): Promise<number | null> => {
+                if (!rawId) return null;
+                const cached = productCost.get(rawId);
+                if (cached !== undefined) return cached;
+                let cost: number | null = null;
+                const productId = ctx.db.normalizeId("products", rawId);
+                const setId = productId ? null : ctx.db.normalizeId("productSets", rawId);
+                if (productId) {
+                    const product = await ctx.db.get(productId);
+                    cost = product?.buyingPrice ?? null;
+                } else if (setId) {
+                    const set = await ctx.db.get(setId);
+                    if (set && set.products.length > 0) {
+                        let sum = 0;
+                        for (const part of set.products) {
+                            const product = await ctx.db.get(part.productId);
+                            if (product?.buyingPrice == null) {
+                                sum = NaN;
+                                break;
+                            }
+                            sum += product.buyingPrice * part.quantity;
+                        }
+                        cost = Number.isNaN(sum) ? null : sum;
+                    }
+                }
+                productCost.set(rawId, cost);
+                return cost;
+            };
+            costLines = [];
+            for (const order of orders) {
+                for (const item of order.items) {
+                    costLines.push({ qty: item.qty, unitCost: await unitCostOf(item.productId) });
+                }
+            }
+        }
+        return { invoice, orders, summary, costLines, canEdit };
+    },
+});
+
+export const closeExpiredInvoices = internalMutation({
+    args: {},
+    handler: async (ctx) => {
+        const now = Date.now();
+        const open = await ctx.db.query("invoices").withIndex("by_status", (q) => q.eq("status", "open")).collect();
+        let count = 0;
+        for (const invoice of open) {
+            if (invoice.closesAt !== undefined && invoice.closesAt < now) {
+                await issueInvoice(ctx, invoice, now);
+                count++;
+            }
+        }
+        return count;
+    },
+});

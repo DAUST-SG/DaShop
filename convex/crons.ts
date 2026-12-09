@@ -9,4 +9,10 @@ crons.interval(
   internal.orders.expireStaleOrders
 );
 
+crons.interval(
+  "close invoices past their end date",
+  { hours: 1 },
+  internal.invoices.closeExpiredInvoices
+);
+
 export default crons;

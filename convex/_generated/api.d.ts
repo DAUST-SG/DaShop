@@ -16,6 +16,7 @@ import type * as customerSessions from "../customerSessions.js";
 import type * as files from "../files.js";
 import type * as http from "../http.js";
 import type * as invoiceMath from "../invoiceMath.js";
+import type * as invoices from "../invoices.js";
 import type * as media from "../media.js";
 import type * as naboopay from "../naboopay.js";
 import type * as orders from "../orders.js";
@@ -41,6 +42,7 @@ declare const fullApi: ApiFromModules<{
   files: typeof files;
   http: typeof http;
   invoiceMath: typeof invoiceMath;
+  invoices: typeof invoices;
   media: typeof media;
   naboopay: typeof naboopay;
   orders: typeof orders;
