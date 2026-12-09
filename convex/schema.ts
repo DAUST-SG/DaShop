@@ -133,8 +133,12 @@ export default defineSchema({
         couponApplied: v.optional(v.boolean()),
         referralTracked: v.optional(v.boolean()),
         isGift: v.optional(v.boolean()),
+        invoiceId: v.optional(v.id("invoices")),
+        invoiceSource: v.optional(v.string()),
+        preInvoiceStatus: v.optional(v.string()),
     })
         .index("by_orderId", ["orderId"])
+        .index("by_invoice", ["invoiceId"])
         .index("by_naboopayOrderId", ["naboopayOrderId"])
         .index("by_status", ["status"]),
     adminUsers: defineTable({
@@ -186,5 +190,46 @@ export default defineSchema({
             type: v.union(v.literal("image"), v.literal("video")),
         }))),
         reelVideos: v.optional(v.array(v.string())),
+        invoicePaymentInfo: v.optional(v.string()),
+    }),
+    invoices: defineTable({
+        number: v.string(),
+        code: v.string(),
+        status: v.string(),
+        entity: v.object({
+            name: v.string(),
+            contactName: v.optional(v.string()),
+            phone: v.optional(v.string()),
+            email: v.optional(v.string()),
+        }),
+        adjustments: v.array(v.object({
+            id: v.string(),
+            label: v.string(),
+            kind: v.union(v.literal("discount"), v.literal("fee")),
+            mode: v.union(v.literal("fixed"), v.literal("percent")),
+            value: v.number(),
+        })),
+        maxItems: v.optional(v.number()),
+        closesAt: v.optional(v.number()),
+        dueDate: v.optional(v.number()),
+        notes: v.optional(v.string()),
+        createdAt: v.number(),
+        createdBy: v.string(),
+        issuedAt: v.optional(v.number()),
+        paidAt: v.optional(v.number()),
+        cancelledAt: v.optional(v.number()),
+        paidSnapshot: v.optional(v.object({
+            ordersTotal: v.number(),
+            adjustmentsTotal: v.number(),
+            total: v.number(),
+        })),
+    })
+        .index("by_code", ["code"])
+        .index("by_status", ["status"])
+        .index("by_number", ["number"]),
+    // Single row: rate-limits wrong invoice-code guesses.
+    invoiceCodeAttempts: defineTable({
+        windowStart: v.number(),
+        failures: v.number(),
     }),
 });

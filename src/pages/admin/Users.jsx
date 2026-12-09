@@ -15,6 +15,7 @@ const ALL_PERMISSIONS = [
     { key: "hero", label: "Hero Settings" },
     { key: "delete", label: "Delete / Destructive" },
     { key: "users", label: "User Management" },
+    { key: "invoices", label: "Invoices" },
 ];
 
 function PermissionBadge({ perm }) {
