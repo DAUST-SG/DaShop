@@ -121,8 +121,7 @@ export default function AdminLayout() {
     const [showPasswordModal, setShowPasswordModal] = useState(false);
     const [showUserMenu, setShowUserMenu] = useState(false);
     const location = useLocation();
-    const orders = useQuery(api.orders.list, adminToken ? { adminToken } : "skip");
-    const pendingCount = orders?.filter(o => o.status === "Pending Verification" || o.status === "Pending Payment").length ?? 0;
+    const pendingCount = useQuery(api.orders.pendingCount, adminToken ? { adminToken } : "skip") ?? 0;
 
     if (!isAdmin) {
         return <Navigate to="/admin/login" state={{ from: location }} replace />;

@@ -1,6 +1,6 @@
 import { query, mutation } from "./_generated/server";
 import { v } from "convex/values";
-import { verifyAdminToken, logAudit } from "./auth";
+import { logAudit, requirePermission, CONTENT_PERMISSIONS } from "./auth";
 
 export const list = query({
     args: { folder: v.optional(v.string()) },
@@ -33,10 +33,7 @@ export const upload = mutation({
         adminToken: v.string(),
     },
     handler: async (ctx, args) => {
-        const isAuthorized = await verifyAdminToken(ctx, args.adminToken);
-        if (!isAuthorized) {
-            throw new Error("Unauthorized - Invalid or expired session");
-        }
+        await requirePermission(ctx, args.adminToken, ...CONTENT_PERMISSIONS);
         const { adminToken, ...mediaArgs } = args;
         const url = await ctx.storage.getUrl(args.storageId);
         const id = await ctx.db.insert("media", {
@@ -56,10 +53,7 @@ export const rename = mutation({
         adminToken: v.string(),
     },
     handler: async (ctx, args) => {
-        const isAuthorized = await verifyAdminToken(ctx, args.adminToken);
-        if (!isAuthorized) {
-            throw new Error("Unauthorized - Invalid or expired session");
-        }
+        await requirePermission(ctx, args.adminToken, ...CONTENT_PERMISSIONS);
         await ctx.db.patch(args.id, { name: args.name });
     },
 });
@@ -70,10 +64,7 @@ export const remove = mutation({
         adminToken: v.string(),
     },
     handler: async (ctx, args) => {
-        const isAuthorized = await verifyAdminToken(ctx, args.adminToken);
-        if (!isAuthorized) {
-            throw new Error("Unauthorized - Invalid or expired session");
-        }
+        await requirePermission(ctx, args.adminToken, ...CONTENT_PERMISSIONS);
         const item = await ctx.db.get(args.id);
         if (item) {
             await ctx.storage.delete(item.storageId);
@@ -86,10 +77,7 @@ export const remove = mutation({
 export const generateUploadUrl = mutation({
     args: { adminToken: v.string() },
     handler: async (ctx, args) => {
-        const isAuthorized = await verifyAdminToken(ctx, args.adminToken);
-        if (!isAuthorized) {
-            throw new Error("Unauthorized - Invalid or expired session");
-        }
+        await requirePermission(ctx, args.adminToken, ...CONTENT_PERMISSIONS);
         return await ctx.storage.generateUploadUrl();
     },
 });

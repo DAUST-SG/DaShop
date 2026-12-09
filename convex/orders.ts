@@ -1,7 +1,16 @@
 import { query, mutation, internalMutation } from "./_generated/server";
 import { internal } from "./_generated/api";
-import { v } from "convex/values";
-import { verifyAdminToken, verifyManagerToken, logAudit } from "./auth";
+import { v, ConvexError } from "convex/values";
+import { verifyManagerToken, logAudit, requirePermission, verifyAnyPermission } from "./auth";
+import {
+  REFERRAL_PERCENT,
+  assertValidQty,
+  computeTotals,
+  deliveryFeeFor,
+  logoFeePerUnit,
+  normalizePhone,
+  unitPrice,
+} from "./pricing";
 
 // ponytail: in-memory rate limit, resets on deploy. DB-backed if spam becomes a real problem.
 const orderRateLimit = new Map<string, { count: number; resetAt: number }>();
@@ -17,164 +26,238 @@ function checkOrderRateLimit(phone: string): { allowed: boolean } {
   return { allowed: true };
 }
 
+function generateOrderId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(5));
+  const random = Array.from(bytes).map((b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+  return `ORD-${Date.now().toString(36).toUpperCase()}-${random}`;
+}
+
 export const list = query({
   args: { adminToken: v.string() },
   handler: async (ctx, args) => {
-    const isAuthorized = await verifyAdminToken(ctx, args.adminToken);
-    if (!isAuthorized) {
-      throw new Error("Unauthorized - Invalid or expired session");
-    }
+    await requirePermission(ctx, args.adminToken, "orders", "dashboard");
     return await ctx.db.query("orders").order("desc").collect();
+  },
+});
+
+// Sidebar badge. Returns 0 rather than failing for admins without order access.
+export const pendingCount = query({
+  args: { adminToken: v.string() },
+  handler: async (ctx, args) => {
+    if (!(await verifyAnyPermission(ctx, args.adminToken, ["orders"]))) return 0;
+    const [verification, payment] = await Promise.all([
+      ctx.db.query("orders").withIndex("by_status", (q) => q.eq("status", "Pending Verification")).collect(),
+      ctx.db.query("orders").withIndex("by_status", (q) => q.eq("status", "Pending Payment")).collect(),
+    ]);
+    return verification.length + payment.length;
   },
 });
 
 export const getById = query({
   args: { id: v.id("orders"), adminToken: v.string() },
   handler: async (ctx, args) => {
-    const isAuthorized = await verifyAdminToken(ctx, args.adminToken);
-    if (!isAuthorized) {
-      throw new Error("Unauthorized - Invalid or expired session");
-    }
+    await requirePermission(ctx, args.adminToken, "orders");
     return await ctx.db.get(args.id);
   },
 });
 
-export const addOrder = mutation({
-  args: {
-    orderId: v.string(),
-    customer: v.object({
-      name: v.string(),
-      phone: v.string(),
-      location: v.string(),
-    }),
-    items: v.array(v.object({
-      productId: v.optional(v.string()),
-      name: v.string(),
-      qty: v.number(),
-      price: v.number(),
-      hoodieType: v.optional(v.string()),
-      isCropTop: v.optional(v.boolean()),
-      color: v.optional(v.string()),
-      size: v.optional(v.string()),
-      frontLogo: v.optional(v.string()),
-      backLogo: v.optional(v.string()),
-      sideLogo: v.optional(v.string()),
-      isProductSet: v.optional(v.boolean()),
-      productSetName: v.optional(v.string()),
-      setProducts: v.optional(v.array(v.object({
-        productName: v.string(),
-        quantity: v.number(),
-        color: v.optional(v.string()),
-        size: v.optional(v.string()),
-        frontLogo: v.optional(v.string()),
-        backLogo: v.optional(v.string()),
-        sideLogo: v.optional(v.string()),
-      }))),
-    })),
-    subtotal: v.number(),
-    deliveryFee: v.number(),
-    total: v.number(),
-    paymentMethod: v.optional(v.string()),
-    paymentStorageId: v.optional(v.id("_storage")),
-    naboopayOrderId: v.optional(v.string()),
-    naboopayCheckoutUrl: v.optional(v.string()),
-    buyerUserId: v.optional(v.string()),
-    referralCode: v.optional(v.string()),
-    referralDiscount: v.optional(v.number()),
-    couponDiscount: v.optional(v.number()),
-    couponApplied: v.optional(v.boolean()),
-  },
+// What the browser may say about a cart line. Prices and names are never taken
+// from here: createOrder looks them up.
+export const checkoutItemValidator = v.object({
+  productId: v.string(),
+  qty: v.number(),
+  isProductSet: v.optional(v.boolean()),
+  hoodieType: v.optional(v.string()),
+  isCropTop: v.optional(v.boolean()),
+  color: v.optional(v.string()),
+  size: v.optional(v.string()),
+  frontLogo: v.optional(v.string()),
+  backLogo: v.optional(v.string()),
+  sideLogo: v.optional(v.string()),
+  setProducts: v.optional(v.array(v.object({
+    productName: v.string(),
+    quantity: v.number(),
+    color: v.optional(v.string()),
+    size: v.optional(v.string()),
+    frontLogo: v.optional(v.string()),
+    backLogo: v.optional(v.string()),
+    sideLogo: v.optional(v.string()),
+  }))),
+});
+
+export const checkoutArgs = {
+  customer: v.object({
+    name: v.string(),
+    phone: v.string(),
+    location: v.string(),
+  }),
+  items: v.array(checkoutItemValidator),
+  buyerUserId: v.optional(v.string()),
+  referralCode: v.optional(v.string()),
+  couponApplied: v.optional(v.boolean()),
+};
+
+// Creates a "Pending Payment" order with every amount computed on the server, and
+// returns the payment lines to charge. Only checkout.placeOrder calls it.
+export const createOrder = internalMutation({
+  args: checkoutArgs,
   handler: async (ctx, args) => {
-    if (!checkOrderRateLimit(args.customer.phone).allowed) {
-      throw new Error("Too many orders. Please wait a few minutes before trying again.");
+    const name = args.customer.name.trim();
+    if (name.length < 2 || name.length > 100) {
+      throw new ConvexError("Please enter your full name.");
     }
-    const existing = await ctx.db
-      .query("orders")
-      .withIndex("by_orderId", (q) => q.eq("orderId", args.orderId))
-      .first();
-    if (existing) {
-      return existing._id;
+    const phone = normalizePhone(args.customer.phone);
+    const location = args.customer.location;
+    const deliveryFee = deliveryFeeFor(location);
+
+    if (!checkOrderRateLimit(phone).allowed) {
+      throw new ConvexError("Too many orders. Please wait a few minutes before trying again.");
+    }
+    if (args.items.length === 0 || args.items.length > 50) {
+      throw new ConvexError("Your cart is empty or too large.");
     }
     if (args.referralCode && args.couponApplied) {
-      throw new Error("Cannot use both a referral code and a coupon on the same order.");
+      throw new ConvexError("Cannot use both a referral code and a coupon on the same order.");
     }
 
-    // Server-side price validation: look up real prices from DB
-    const QUARTER_ZIP_RE = /quarter.?zip/i;
-    const validatedItems = await Promise.all(
-      args.items.map(async (item) => {
-        if (item.isProductSet && item.productId) {
-          // Product set: validate against specialPrice
-          const set = await ctx.db.get(item.productId as any);
-          if (!set) throw new Error(`Product set not found: ${item.name}`);
-          const serverPrice = (set as any).specialPrice;
-          return { ...item, price: serverPrice };
-        } else if (item.productId) {
-          // Regular product: use salePrice if on sale, else price
-          const product = await ctx.db.get(item.productId as any);
-          if (!product) throw new Error(`Product not found: ${item.name}`);
-          const p = product as any;
-          const serverPrice =
-            p.salePrice != null && p.salePrice < p.price
-              ? p.salePrice
-              : p.price;
-          return { ...item, price: serverPrice };
+    const priced = await Promise.all(args.items.map(async (item) => {
+      assertValidQty(item.qty);
+      const variant = {
+        ...(item.hoodieType ? { hoodieType: item.hoodieType } : {}),
+        ...(item.isCropTop ? { isCropTop: true } : {}),
+        ...(item.color ? { color: item.color } : {}),
+        ...(item.size ? { size: item.size } : {}),
+        ...(item.frontLogo ? { frontLogo: item.frontLogo } : {}),
+        ...(item.backLogo ? { backLogo: item.backLogo } : {}),
+        ...(item.sideLogo ? { sideLogo: item.sideLogo } : {}),
+      };
+
+      if (item.isProductSet) {
+        const setId = ctx.db.normalizeId("productSets", item.productId);
+        const set = setId ? await ctx.db.get(setId) : null;
+        if (!set || set.isActive === false) {
+          throw new ConvexError("A bundle in your cart is no longer available. Please remove it and try again.");
         }
-        return item;
-      })
-    );
-
-    let verifiedSubtotal = validatedItems.reduce(
-      (sum, item) => sum + item.price * item.qty,
-      0
-    );
-
-    // Recompute discounts server-side
-    let verifiedReferralDiscount = 0;
-    if (args.referralCode) {
-      const eligibleTotal = validatedItems
-        .filter((it) => !QUARTER_ZIP_RE.test(it.name))
-        .reduce((sum, it) => sum + it.price * it.qty, 0);
-      verifiedReferralDiscount = Math.round(eligibleTotal * 0.07);
-    }
-
-    let verifiedCouponDiscount = 0;
-    if (args.couponApplied && args.buyerUserId) {
-      const user = await ctx.db.get(args.buyerUserId as any);
-      if (user && (user as any).coupon_percent > 0 && !(user as any).coupon_used) {
-        const eligibleTotal = validatedItems
-          .filter((it) => !QUARTER_ZIP_RE.test(it.name))
-          .reduce((sum, it) => sum + it.price * it.qty, 0);
-        verifiedCouponDiscount = Math.round(
-          eligibleTotal * ((user as any).coupon_percent / 100)
-        );
+        return {
+          stored: {
+            productId: setId as string,
+            name: set.name,
+            qty: item.qty,
+            price: set.specialPrice,
+            isProductSet: true,
+            productSetName: set.name,
+            ...(item.setProducts ? { setProducts: item.setProducts.slice(0, 20) } : {}),
+          },
+          logoFeePerUnit: 0,
+        };
       }
+
+      const productId = ctx.db.normalizeId("products", item.productId);
+      const product = productId ? await ctx.db.get(productId) : null;
+      if (!product || product.isActive === false) {
+        throw new ConvexError("A product in your cart is no longer available. Please remove it and try again.");
+      }
+      if (product.stock === 0) {
+        throw new ConvexError(`${product.name} is out of stock.`);
+      }
+      return {
+        stored: {
+          productId: productId as string,
+          name: product.name,
+          qty: item.qty,
+          price: unitPrice(product),
+          ...variant,
+        },
+        logoFeePerUnit: logoFeePerUnit(item),
+      };
+    }));
+
+    // Buyer, referral and coupon checks.
+    // NOTE: buyerUserId is still asserted by the browser until customer sessions exist.
+    let buyer = null;
+    if (args.buyerUserId) {
+      const buyerId = ctx.db.normalizeId("users", args.buyerUserId);
+      buyer = buyerId ? await ctx.db.get(buyerId) : null;
+      if (!buyer) throw new ConvexError("Your session is out of date. Please log in again.");
     }
 
-    const verifiedTotal =
-      verifiedSubtotal + args.deliveryFee - verifiedReferralDiscount - verifiedCouponDiscount;
+    let referralCode: string | undefined;
+    let referralPercent = 0;
+    if (args.referralCode) {
+      if (!buyer) throw new ConvexError("Please log in to use a referral code.");
+      referralCode = args.referralCode.trim().toUpperCase();
+      const referrer = await ctx.db
+        .query("users")
+        .withIndex("by_referral_code", (q) => q.eq("referral_code", referralCode!))
+        .first();
+      if (!referrer) throw new ConvexError("Invalid referral code.");
+      if (referrer._id === buyer._id) throw new ConvexError("You cannot use your own referral code.");
+      const previousUse = await ctx.db
+        .query("orders")
+        .filter((q) =>
+          q.and(
+            q.eq(q.field("buyerUserId"), buyer!._id as string),
+            q.eq(q.field("referralCode"), referralCode!),
+            q.eq(q.field("referralTracked"), true)
+          )
+        )
+        .first();
+      if (previousUse) throw new ConvexError("You've already used this referral code on a previous order.");
+      referralPercent = REFERRAL_PERCENT;
+    }
 
-    const proofOfPaymentUrl = args.paymentStorageId ? (await ctx.storage.getUrl(args.paymentStorageId)) ?? undefined : undefined;
-    const initialStatus = args.paymentMethod === "naboopay" ? "Pending Payment" : "Pending Verification";
-    const orderId = await ctx.db.insert("orders", {
-      ...args,
-      items: validatedItems,
-      subtotal: verifiedSubtotal,
-      total: verifiedTotal,
-      ...(args.referralCode ? { referralDiscount: verifiedReferralDiscount } : {}),
-      ...(args.couponApplied ? { couponDiscount: verifiedCouponDiscount } : {}),
-      status: initialStatus,
-      statusHistory: [{ status: initialStatus, timestamp: Date.now() }],
-      proofOfPaymentUrl,
-      createdAt: Date.now(),
+    let couponPercent = 0;
+    if (args.couponApplied) {
+      if (!buyer || buyer.coupon_percent <= 0 || buyer.coupon_used) {
+        throw new ConvexError("No active coupon available.");
+      }
+      couponPercent = buyer.coupon_percent;
+    }
+
+    const totals = computeTotals(
+      priced.map((p) => ({ name: p.stored.name, price: p.stored.price, qty: p.stored.qty, logoFeePerUnit: p.logoFeePerUnit })),
+      deliveryFee,
+      referralPercent,
+      couponPercent,
+    );
+    if (totals.total <= 0) {
+      throw new ConvexError("Order total must be greater than zero.");
+    }
+
+    const orderId = generateOrderId();
+    const now = Date.now();
+    await ctx.db.insert("orders", {
+      orderId,
+      customer: { name, phone, location },
+      items: priced.map((p) => p.stored),
+      subtotal: totals.subtotal,
+      logoFees: totals.logoFees,
+      deliveryFee: totals.deliveryFee,
+      total: totals.total,
+      paymentMethod: "naboopay",
+      status: "Pending Payment",
+      statusHistory: [{ status: "Pending Payment", timestamp: now }],
+      createdAt: now,
       referralTracked: false,
+      ...(buyer ? { buyerUserId: buyer._id as string } : {}),
+      ...(referralCode ? { referralCode, referralDiscount: totals.referralDiscount } : {}),
+      ...(args.couponApplied ? { couponApplied: true, couponDiscount: totals.couponDiscount } : {}),
     });
 
-    return orderId;
+    // The exact lines NabooPay will charge. They sum to totals.total.
+    const paymentLines = [
+      ...priced.map((p) => ({ name: p.stored.name, price: p.stored.price, qty: p.stored.qty })),
+      ...(totals.logoFees > 0 ? [{ name: "Additional Logo Fees", price: totals.logoFees, qty: 1 }] : []),
+      ...(totals.deliveryFee > 0 ? [{ name: "Delivery", price: totals.deliveryFee, qty: 1 }] : []),
+      ...(totals.referralDiscount > 0 ? [{ name: `Referral Discount (-${referralPercent}%)`, price: -totals.referralDiscount, qty: 1 }] : []),
+      ...(totals.couponDiscount > 0 ? [{ name: `Coupon Discount (-${couponPercent}%)`, price: -totals.couponDiscount, qty: 1 }] : []),
+    ];
+
+    return { orderId, customer: { name, phone }, total: totals.total, paymentLines };
   },
 });
 
-export const updateNabooPayDetails = mutation({
+export const setNabooPayDetails = internalMutation({
   args: {
     orderId: v.string(),
     naboopayOrderId: v.string(),
@@ -185,18 +268,16 @@ export const updateNabooPayDetails = mutation({
       .query("orders")
       .withIndex("by_orderId", (q) => q.eq("orderId", args.orderId))
       .first();
-    if (!order) {
-      throw new Error("Order not found");
-    }
+    if (!order) throw new Error("Order not found");
+    if (order.naboopayOrderId) throw new Error("Order already linked to a payment");
     await ctx.db.patch(order._id, {
       naboopayOrderId: args.naboopayOrderId,
       naboopayCheckoutUrl: args.naboopayCheckoutUrl,
-      paymentMethod: "naboopay",
     });
   },
 });
 
-export const cancelFailedOrder = mutation({
+export const markOrderFailed = internalMutation({
   args: { orderId: v.string() },
   handler: async (ctx, args) => {
     const order = await ctx.db
@@ -276,10 +357,7 @@ export const updateStatus = mutation({
     adminToken: v.string(),
   },
   handler: async (ctx, args) => {
-    const isAuthorized = await verifyAdminToken(ctx, args.adminToken);
-    if (!isAuthorized) {
-      throw new Error("Unauthorized - Invalid or expired session");
-    }
+    await requirePermission(ctx, args.adminToken, "orders");
     const order = await ctx.db.get(args.id);
     const history = order?.statusHistory ?? [];
     await ctx.db.patch(args.id, {
@@ -297,10 +375,7 @@ export const bulkUpdateStatus = mutation({
     adminToken: v.string(),
   },
   handler: async (ctx, args) => {
-    const isAuthorized = await verifyAdminToken(ctx, args.adminToken);
-    if (!isAuthorized) {
-      throw new Error("Unauthorized - Invalid or expired session");
-    }
+    await requirePermission(ctx, args.adminToken, "orders");
     const now = Date.now();
     await Promise.all(args.ids.map(async (id) => {
       const order = await ctx.db.get(id);
@@ -321,10 +396,7 @@ export const toggleGift = mutation({
     adminToken: v.string(),
   },
   handler: async (ctx, args) => {
-    const isAuthorized = await verifyAdminToken(ctx, args.adminToken);
-    if (!isAuthorized) {
-      throw new Error("Unauthorized - Invalid or expired session");
-    }
+    await requirePermission(ctx, args.adminToken, "orders");
     const order = await ctx.db.get(args.id);
     await ctx.db.patch(args.id, { isGift: args.isGift });
     await logAudit(ctx, args.adminToken, args.isGift ? "order.mark_gift" : "order.unmark_gift", order?.orderId ?? args.id);

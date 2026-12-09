@@ -136,9 +136,9 @@ Pending Payment → Paid → Processing → Shipped → Delivered
 
 - Two roles: **manager** (full access, `ADMIN_PASSWORD` env var) and **partner** (limited, `PARTNER_PASSWORD` env var).
 - Token-based sessions stored in `adminSessions` table, 30-minute expiry.
-- All admin mutations verify the token server-side via `verifyAdminToken()`.
+- Every admin function checks the permission it needs server-side via `requirePermission()` (e.g. `products`, `orders`, `hero`); destructive ones need a manager. Named accounts are re-read on each call, so deactivating a user or changing permissions takes effect immediately.
 - Auto-refresh: client refreshes token 5 minutes before expiry.
-- Default password: `daust` (development only).
+- No default password: password-only login needs `ADMIN_PASSWORD` / `PARTNER_PASSWORD` set in the Convex dashboard.
 
 ---
 

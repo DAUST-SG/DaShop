@@ -1,6 +1,6 @@
 import { query, mutation } from "./_generated/server";
 import { v } from "convex/values";
-import { verifyAdminToken, logAudit } from "./auth";
+import { logAudit, requirePermission } from "./auth";
 
 const mediaItem = v.object({
     storageId: v.string(),
@@ -26,8 +26,7 @@ export const getHeroMedia = query({
 export const getHeroMediaAdmin = query({
     args: { adminToken: v.string() },
     handler: async (ctx, args) => {
-        const isAuthorized = await verifyAdminToken(ctx, args.adminToken);
-        if (!isAuthorized) throw new Error("Unauthorized");
+        await requirePermission(ctx, args.adminToken, "hero");
         const settings = await ctx.db.query("siteSettings").first();
         const media = settings?.heroMedia || [];
         return await Promise.all(media.map(async (item) => ({
@@ -57,8 +56,7 @@ export const getReelVideos = query({
 export const getReelVideosAdmin = query({
     args: { adminToken: v.string() },
     handler: async (ctx, args) => {
-        const isAuthorized = await verifyAdminToken(ctx, args.adminToken);
-        if (!isAuthorized) throw new Error("Unauthorized");
+        await requirePermission(ctx, args.adminToken, "hero");
         const settings = await ctx.db.query("siteSettings").first();
         const videos = settings?.reelVideos || [];
         return await Promise.all(videos.map(async (storageId) => ({
@@ -71,8 +69,7 @@ export const getReelVideosAdmin = query({
 export const updateReelVideos = mutation({
     args: { reelVideos: v.array(v.string()), adminToken: v.string() },
     handler: async (ctx, args) => {
-        const isAuthorized = await verifyAdminToken(ctx, args.adminToken);
-        if (!isAuthorized) throw new Error("Unauthorized");
+        await requirePermission(ctx, args.adminToken, "hero");
         const existing = await ctx.db.query("siteSettings").first();
         if (existing) {
             await ctx.db.patch(existing._id, { reelVideos: args.reelVideos });
@@ -89,8 +86,7 @@ export const updateHeroMedia = mutation({
         adminToken: v.string(),
     },
     handler: async (ctx, args) => {
-        const isAuthorized = await verifyAdminToken(ctx, args.adminToken);
-        if (!isAuthorized) throw new Error("Unauthorized");
+        await requirePermission(ctx, args.adminToken, "hero");
         const existing = await ctx.db.query("siteSettings").first();
         if (existing) {
             await ctx.db.patch(existing._id, { heroMedia: args.heroMedia });

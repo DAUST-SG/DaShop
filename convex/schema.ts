@@ -113,6 +113,7 @@ export default defineSchema({
         })),
         subtotal: v.number(),
         deliveryFee: v.number(),
+        logoFees: v.optional(v.number()),
         discount: v.optional(v.number()),
         total: v.number(),
         status: v.string(),
@@ -134,7 +135,8 @@ export default defineSchema({
         isGift: v.optional(v.boolean()),
     })
         .index("by_orderId", ["orderId"])
-        .index("by_naboopayOrderId", ["naboopayOrderId"]),
+        .index("by_naboopayOrderId", ["naboopayOrderId"])
+        .index("by_status", ["status"]),
     adminUsers: defineTable({
         email: v.string(),
         name: v.string(),

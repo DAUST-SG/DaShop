@@ -8,13 +8,13 @@ Current bugs, design trade-offs, and technical debt.
 
 ### ~~1. Cart stores stale prices~~ — FIXED
 
-Server-side price validation in `orders.addOrder` now looks up each product's current price from the database and overrides client-sent prices. Stale cart prices are corrected at order creation.
+Checkout goes through `checkout.placeOrder`, which looks up each product's current price from the database. The browser sends only product IDs, quantities and variants, so stale cart prices are corrected at order creation.
 
 ---
 
 ### ~~2. No server-side price validation at checkout~~ — FIXED
 
-`orders.addOrder` now recomputes `subtotal`, `total`, referral discounts, and coupon discounts server-side by looking up real prices from the DB. Client-sent prices are ignored.
+`checkout.placeOrder` computes prices, logo fees, delivery, referral and coupon discounts on the server (rules in `convex/pricing.ts`), creates the order, then creates the NabooPay transaction for exactly that total and links the two. The browser never sends a price, a total or a NabooPay ID, so the amount charged always matches the order.
 
 ---
 
@@ -76,7 +76,7 @@ Removed `getOrderCount` entirely — it was unused.
 
 ### ~~12. No rate limiting on order creation~~ — FIXED
 
-Added in-memory rate limiting on `addOrder`: max 10 orders per phone number per 10-minute window.
+Added in-memory rate limiting on order creation (`orders.createOrder`): max 10 orders per phone number per 10-minute window.
 
 ---
 

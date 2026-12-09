@@ -1,6 +1,6 @@
 import { query, mutation } from "./_generated/server";
 import { v } from "convex/values";
-import { verifyAdminToken, logAudit } from "./auth";
+import { logAudit, requirePermission, CONTENT_PERMISSIONS } from "./auth";
 
 declare const process: { env: Record<string, string | undefined> };
 
@@ -59,10 +59,7 @@ export const addCollection = mutation({
         adminToken: v.string(),
     },
     handler: async (ctx, args) => {
-        const isAuthorized = await verifyAdminToken(ctx, args.adminToken);
-        if (!isAuthorized) {
-            throw new Error("Unauthorized - Invalid or expired session");
-        }
+        await requirePermission(ctx, args.adminToken, "collections");
         const { adminToken: _adminToken, ...collectionArgs } = args;
         const collectionId = await ctx.db.insert("collections", collectionArgs);
         await logAudit(ctx, args.adminToken, "collection.create", args.name);
@@ -73,10 +70,7 @@ export const addCollection = mutation({
 export const generateUploadUrl = mutation({
     args: { adminToken: v.string() },
     handler: async (ctx, args) => {
-        const isAuthorized = await verifyAdminToken(ctx, args.adminToken);
-        if (!isAuthorized) {
-            throw new Error("Unauthorized - Invalid or expired session");
-        }
+        await requirePermission(ctx, args.adminToken, ...CONTENT_PERMISSIONS);
         return await ctx.storage.generateUploadUrl();
     },
 });
@@ -91,10 +85,7 @@ export const updateCollection = mutation({
         adminToken: v.string(),
     },
     handler: async (ctx, args) => {
-        const isAuthorized = await verifyAdminToken(ctx, args.adminToken);
-        if (!isAuthorized) {
-            throw new Error("Unauthorized - Invalid or expired session");
-        }
+        await requirePermission(ctx, args.adminToken, "collections");
         const { id, adminToken: _adminToken, ...fields } = args;
         const col = await ctx.db.get(id);
         await ctx.db.patch(id, fields);
@@ -105,10 +96,7 @@ export const updateCollection = mutation({
 export const removeCollection = mutation({
     args: { id: v.id("collections"), adminToken: v.string() },
     handler: async (ctx, args) => {
-        const isAuthorized = await verifyAdminToken(ctx, args.adminToken);
-        if (!isAuthorized) {
-            throw new Error("Unauthorized - Invalid or expired session");
-        }
+        await requirePermission(ctx, args.adminToken, "collections");
         // Remove collection reference from all products first
         const products = await ctx.db.query("products").collect();
         const collection = await ctx.db.get(args.id);

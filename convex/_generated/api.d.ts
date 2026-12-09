@@ -9,6 +9,7 @@
  */
 
 import type * as auth from "../auth.js";
+import type * as checkout from "../checkout.js";
 import type * as collections from "../collections.js";
 import type * as crons from "../crons.js";
 import type * as files from "../files.js";
@@ -16,6 +17,7 @@ import type * as http from "../http.js";
 import type * as media from "../media.js";
 import type * as naboopay from "../naboopay.js";
 import type * as orders from "../orders.js";
+import type * as pricing from "../pricing.js";
 import type * as products from "../products.js";
 import type * as referrals from "../referrals.js";
 import type * as seedCollections from "../seedCollections.js";
@@ -30,6 +32,7 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   auth: typeof auth;
+  checkout: typeof checkout;
   collections: typeof collections;
   crons: typeof crons;
   files: typeof files;
@@ -37,6 +40,7 @@ declare const fullApi: ApiFromModules<{
   media: typeof media;
   naboopay: typeof naboopay;
   orders: typeof orders;
+  pricing: typeof pricing;
   products: typeof products;
   referrals: typeof referrals;
   seedCollections: typeof seedCollections;

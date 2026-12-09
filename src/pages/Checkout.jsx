@@ -8,24 +8,16 @@ import Button from "../components/ui/Button";
 import { useMutation, useAction, useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import { useAuth } from "../context/AuthContext.jsx";
+import { DELIVERY_LOCATIONS } from "../../convex/pricing";
 
 const fmt = (n) => formatPrice(n);
 
-function makeOrderId() {
-  const timestamp = Date.now().toString(36).toUpperCase();
-  const random = Math.random().toString(36).substring(2, 6).toUpperCase();
-  return `ORD-${timestamp}-${random}`;
-}
-
-const locations = [
-  { name: "DAUST Campus", fee: 0 },
-  { name: "Other Location (Calculated on arrival)", fee: 0 },
-];
+// Same list the server checks against.
+const locations = Object.entries(DELIVERY_LOCATIONS).map(([name, fee]) => ({ name, fee }));
 
 export default function Checkout() {
   const { items, subtotal, totalSavings, logoFees } = useCart();
   const { session } = useAuth();
-  const [orderId] = useState(makeOrderId());
   const [loading, setLoading] = useState(false);
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [form, setForm] = useState({ name: "", phone: "", location: "" });
@@ -47,10 +39,7 @@ export default function Checkout() {
   const [couponLoading, setCouponLoading] = useState(false);
   const [couponError, setCouponError] = useState("");
 
-  const addOrder = useMutation(api.orders.addOrder);
-  const updateNabooPayDetails = useMutation(api.orders.updateNabooPayDetails);
-  const cancelFailedOrder = useMutation(api.orders.cancelFailedOrder);
-  const createNabooPayTransaction = useAction(api.naboopay.createTransaction);
+  const placeOrder = useAction(api.checkout.placeOrder);
   const applyReferralCodeMutation = useMutation(api.referrals.applyReferralCode);
   const applyCouponMutation = useMutation(api.referrals.applyCoupon);
 
@@ -77,11 +66,10 @@ export default function Checkout() {
   const lines = useMemo(
     () =>
       items.map((it) => {
+        // Prices and names are looked up on the server.
         const line = {
           productId: it.isProductSet ? it.productSetId : it.id,
-          name: it.name,
           qty: it.qty,
-          price: it.price,
         };
         if (it.selectedHoodieType) line.hoodieType = it.selectedHoodieType;
         if (it.isCropTop) line.isCropTop = true;
@@ -92,7 +80,6 @@ export default function Checkout() {
         if (it.selectedSideLogo) line.sideLogo = it.selectedSideLogo;
         if (it.isProductSet) {
           line.isProductSet = true;
-          line.productSetName = it.productSetName;
           if (it.products?.length) {
             line.setProducts = it.products.map((p) => {
               const sel = it.variantSelections?.[p.productId];
@@ -181,82 +168,26 @@ export default function Checkout() {
     if (loading) return;
     setLoading(true);
     try {
-      // 1. Create DB order first so the webhook always has a record to find
-      await addOrder({
-        orderId,
+      // The server prices the cart, creates the order and the NabooPay payment.
+      const { checkoutUrl } = await placeOrder({
         customer: {
           name: form.name,
           phone: form.phone,
           location: form.location,
         },
         items: lines,
-        subtotal,
-        deliveryFee,
-        total,
-        paymentMethod: "naboopay",
         ...(session?.userId ? { buyerUserId: session.userId } : {}),
-        ...(appliedReferral ? { referralCode: appliedReferral.code || referralInput.trim().toUpperCase(), referralDiscount } : {}),
-        ...(couponApplied ? { couponApplied: true, couponDiscount } : {}),
+        ...(appliedReferral ? { referralCode: appliedReferral.code || referralInput.trim().toUpperCase() } : {}),
+        ...(couponApplied ? { couponApplied: true } : {}),
       });
 
-      // 2. Create NabooPay transaction — order exists so webhook can find it
-      let nabooResponse;
-      try {
-        nabooResponse = await createNabooPayTransaction({
-          orderId,
-          customer: {
-            name: form.name,
-            phone: form.phone.startsWith("+")
-              ? form.phone.replace(/\s/g, "")
-              : `+221${form.phone.replace(/\s/g, "")}`,
-          },
-          items: [
-            ...lines.map(it => ({
-              name: it.name,
-              qty: it.qty,
-              price: it.price,
-            })),
-            ...(logoFees > 0 ? [{
-              name: "Additional Logo Fees",
-              qty: 1,
-              price: logoFees,
-            }] : []),
-            ...(referralDiscount > 0 ? [{
-              name: "Referral Discount (-7%)",
-              qty: 1,
-              price: -referralDiscount,
-            }] : []),
-            ...(couponDiscount > 0 ? [{
-              name: `Coupon Discount (-${couponResult?.coupon_percent}%)`,
-              qty: 1,
-              price: -couponDiscount,
-            }] : []),
-          ],
-          successUrl: `https://shop.daustgov.com/order/success/${orderId}`,
-          errorUrl: `https://shop.daustgov.com/checkout?error=payment_failed`,
-        });
-      } catch (nabooErr) {
-        // NabooPay failed — mark the order as failed so it doesn't sit as "Pending Payment"
-        await cancelFailedOrder({ orderId });
-        throw nabooErr;
-      }
-
-      if (!nabooResponse?.checkout_url) {
-        await cancelFailedOrder({ orderId });
-        throw new Error("Failed to get checkout URL from NabooPay");
-      }
-
-      // 3. Link NabooPay details to the order
-      await updateNabooPayDetails({
-        orderId,
-        naboopayOrderId: nabooResponse.order_id,
-        naboopayCheckoutUrl: nabooResponse.checkout_url,
-      });
-
-      window.location.href = nabooResponse.checkout_url;
+      window.location.href = checkoutUrl;
     } catch (err) {
       const msg = err.message || "";
-      if (!navigator.onLine) {
+      if (typeof err.data === "string") {
+        // Validation message from the server (out of stock, invalid code, ...)
+        setError(err.data);
+      } else if (!navigator.onLine) {
         setError("You appear to be offline. Please check your internet connection and try again.");
       } else if (msg.includes("NABOOPAY_TOKEN") || msg.includes("not set") || msg.includes("environment") || msg.includes("API")) {
         setError("Online payment is temporarily unavailable. Please contact support.");
