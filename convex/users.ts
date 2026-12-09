@@ -1,6 +1,7 @@
 import { mutation, query, action, internalQuery, internalMutation } from "./_generated/server";
 import { v, ConvexError } from "convex/values";
 import { api, internal } from "./_generated/api";
+import { createSession, deleteAllSessions, deleteSession, getSessionUser } from "./customerSessions";
 
 declare const process: { env: Record<string, string | undefined> };
 
@@ -142,7 +143,8 @@ export const createUser = mutation({
             coupon_used: false,
         });
 
-        return { userId, name, email, referral_code };
+        const sessionToken = await createSession(ctx, userId);
+        return { sessionToken, name, email, referral_code };
     },
 });
 
@@ -202,8 +204,9 @@ export const loginUser = mutation({
             await ctx.db.patch(user._id, { loginAttempts: 0, lockedUntil: undefined } as any);
         }
 
+        const sessionToken = await createSession(ctx, user._id);
         return {
-            userId: user._id,
+            sessionToken,
             name: user.name,
             email: user.email,
             referral_code: user.referral_code,
@@ -211,13 +214,20 @@ export const loginUser = mutation({
     },
 });
 
-export const getById = query({
-    args: { id: v.id("users") },
+export const logoutUser = mutation({
+    args: { sessionToken: v.string() },
     handler: async (ctx, args) => {
-        const user = await ctx.db.get(args.id);
+        await deleteSession(ctx, args.sessionToken);
+    },
+});
+
+// The signed-in customer's own profile, or null if the session is invalid or expired.
+export const me = query({
+    args: { sessionToken: v.string() },
+    handler: async (ctx, args) => {
+        const user = await getSessionUser(ctx, args.sessionToken);
         if (!user) return null;
         return {
-            _id: user._id,
             name: user.name,
             email: user.email,
             referral_code: user.referral_code,
@@ -342,6 +352,8 @@ export const resetPassword = mutation({
             loginAttempts: 0,
             lockedUntil: undefined,
         } as any);
+        // A password reset signs the account out everywhere.
+        await deleteAllSessions(ctx, user._id);
 
         return { success: true };
     },

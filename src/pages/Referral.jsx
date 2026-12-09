@@ -43,8 +43,8 @@ export default function Referral() {
   const [copied, setCopied] = useState(false);
 
   const user = useQuery(
-    api.users.getById,
-    session?.userId ? { id: session.userId } : "skip"
+    api.users.me,
+    session?.sessionToken ? { sessionToken: session.sessionToken } : "skip"
   );
 
   const referralCode = user?.referral_code || session?.referral_code || "";

@@ -12,6 +12,7 @@ import type * as auth from "../auth.js";
 import type * as checkout from "../checkout.js";
 import type * as collections from "../collections.js";
 import type * as crons from "../crons.js";
+import type * as customerSessions from "../customerSessions.js";
 import type * as files from "../files.js";
 import type * as http from "../http.js";
 import type * as media from "../media.js";
@@ -35,6 +36,7 @@ declare const fullApi: ApiFromModules<{
   checkout: typeof checkout;
   collections: typeof collections;
   crons: typeof crons;
+  customerSessions: typeof customerSessions;
   files: typeof files;
   http: typeof http;
   media: typeof media;

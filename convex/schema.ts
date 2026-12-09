@@ -146,6 +146,15 @@ export default defineSchema({
         createdAt: v.number(),
         createdBy: v.optional(v.string()),
     }).index("by_email", ["email"]),
+    // Customer login sessions. The token is the only thing the browser holds.
+    userSessions: defineTable({
+        token: v.string(),
+        userId: v.id("users"),
+        expiresAt: v.number(),
+        createdAt: v.number(),
+    })
+        .index("by_token", ["token"])
+        .index("by_user", ["userId"]),
     adminSessions: defineTable({
         token: v.string(),
         expiresAt: v.number(),

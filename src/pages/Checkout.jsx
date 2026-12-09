@@ -46,7 +46,7 @@ export default function Checkout() {
   // Fetch user's coupon if logged in
   const userCoupon = useQuery(
     api.referrals.getUserCoupon,
-    session?.userId ? { userId: session.userId } : "skip"
+    session?.sessionToken ? { sessionToken: session.sessionToken } : "skip"
   );
 
   const deliveryFee = useMemo(() => {
@@ -110,7 +110,7 @@ export default function Checkout() {
     try {
       const result = await applyReferralCodeMutation({
         code: referralInput.trim().toUpperCase(),
-        buyerUserId: session.userId,
+        sessionToken: session.sessionToken,
         cartItems: items.map((it) => ({ name: it.name, price: it.price, qty: it.qty })),
       });
       setAppliedReferral({ ...result, code: referralInput.trim().toUpperCase() });
@@ -124,12 +124,12 @@ export default function Checkout() {
   };
 
   const handleApplyCoupon = async () => {
-    if (!session?.userId) return;
+    if (!session?.sessionToken) return;
     setCouponError("");
     setCouponLoading(true);
     try {
       const result = await applyCouponMutation({
-        userId: session.userId,
+        sessionToken: session.sessionToken,
         cartItems: items.map((it) => ({ name: it.name, price: it.price, qty: it.qty })),
       });
       setCouponResult(result);
@@ -176,7 +176,7 @@ export default function Checkout() {
           location: form.location,
         },
         items: lines,
-        ...(session?.userId ? { buyerUserId: session.userId } : {}),
+        ...(session?.sessionToken ? { sessionToken: session.sessionToken } : {}),
         ...(appliedReferral ? { referralCode: appliedReferral.code || referralInput.trim().toUpperCase() } : {}),
         ...(couponApplied ? { couponApplied: true } : {}),
       });

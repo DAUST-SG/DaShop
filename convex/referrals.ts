@@ -1,5 +1,6 @@
 import { query, mutation, internalMutation } from "./_generated/server";
 import { v, ConvexError } from "convex/values";
+import { getSessionUser } from "./customerSessions";
 
 const QUARTER_ZIP_PATTERN = /quarter.?zip/i;
 
@@ -27,9 +28,9 @@ export const validateCode = query({
 });
 
 export const getUserCoupon = query({
-    args: { userId: v.id("users") },
+    args: { sessionToken: v.string() },
     handler: async (ctx, args) => {
-        const user = await ctx.db.get(args.userId);
+        const user = await getSessionUser(ctx, args.sessionToken);
         if (!user) return null;
         return {
             coupon_percent: user.coupon_percent,
@@ -87,10 +88,13 @@ export const redeemCoupon = internalMutation({
 export const applyReferralCode = mutation({
     args: {
         code: v.string(),
-        buyerUserId: v.id("users"),
+        sessionToken: v.string(),
         cartItems: v.array(v.object({ name: v.string(), price: v.number(), qty: v.number() })),
     },
     handler: async (ctx, args) => {
+        const buyer = await getSessionUser(ctx, args.sessionToken);
+        if (!buyer) throw new ConvexError("Please log in again to use a referral code.");
+        const buyerUserId = buyer._id;
         const referrer = await ctx.db
             .query("users")
             .withIndex("by_referral_code", (q) =>
@@ -101,7 +105,7 @@ export const applyReferralCode = mutation({
             throw new ConvexError("Invalid referral code.");
         }
 
-        if (args.buyerUserId === referrer._id) {
+        if (buyerUserId === referrer._id) {
             throw new ConvexError("You cannot use your own referral code.");
         }
 
@@ -109,7 +113,7 @@ export const applyReferralCode = mutation({
             .query("orders")
             .filter((q) =>
                 q.and(
-                    q.eq(q.field("buyerUserId"), args.buyerUserId as string),
+                    q.eq(q.field("buyerUserId"), buyerUserId as string),
                     q.eq(q.field("referralCode"), args.code.toUpperCase()),
                     q.eq(q.field("referralTracked"), true)
                 )
@@ -137,12 +141,12 @@ export const applyReferralCode = mutation({
 
 export const applyCoupon = mutation({
     args: {
-        userId: v.id("users"),
+        sessionToken: v.string(),
         cartItems: v.array(v.object({ name: v.string(), price: v.number(), qty: v.number() })),
     },
     handler: async (ctx, args) => {
-        const user = await ctx.db.get(args.userId);
-        if (!user) throw new ConvexError("User not found.");
+        const user = await getSessionUser(ctx, args.sessionToken);
+        if (!user) throw new ConvexError("Please log in again to use your coupon.");
         if (user.coupon_percent <= 0 || user.coupon_used) {
             throw new ConvexError("No active coupon available.");
         }

@@ -132,6 +132,12 @@ Pending Payment → Paid → Processing → Shipped → Delivered
 - Coupon is one-time use, redeemed automatically on payment confirmation.
 - Tracked via `referralTracked` flag on the order to prevent double-counting.
 
+### Customer Auth
+
+- Login and signup return a random session token (30-day expiry), stored in the `userSessions` table. The browser keeps only the token (`localStorage` key `daust_user_session`), never the user id.
+- Every customer function takes the token and resolves the user server-side (`convex/customerSessions.ts`): `users.me`, `referrals.getUserCoupon` / `applyReferralCode` / `applyCoupon`, and `checkout.placeOrder`.
+- `users.logoutUser` revokes the token; a password reset revokes all of the account's sessions. The app signs out automatically when the server reports the token as invalid.
+
 ### Admin Auth
 
 - Two roles: **manager** (full access, `ADMIN_PASSWORD` env var) and **partner** (limited, `PARTNER_PASSWORD` env var).

@@ -2,6 +2,7 @@ import { query, mutation, internalMutation } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { v, ConvexError } from "convex/values";
 import { verifyManagerToken, logAudit, requirePermission, verifyAnyPermission } from "./auth";
+import { getSessionUser } from "./customerSessions";
 import {
   REFERRAL_PERCENT,
   assertValidQty,
@@ -92,7 +93,7 @@ export const checkoutArgs = {
     location: v.string(),
   }),
   items: v.array(checkoutItemValidator),
-  buyerUserId: v.optional(v.string()),
+  sessionToken: v.optional(v.string()),
   referralCode: v.optional(v.string()),
   couponApplied: v.optional(v.boolean()),
 };
@@ -172,13 +173,11 @@ export const createOrder = internalMutation({
       };
     }));
 
-    // Buyer, referral and coupon checks.
-    // NOTE: buyerUserId is still asserted by the browser until customer sessions exist.
+    // Buyer, referral and coupon checks. The buyer comes from the login session.
     let buyer = null;
-    if (args.buyerUserId) {
-      const buyerId = ctx.db.normalizeId("users", args.buyerUserId);
-      buyer = buyerId ? await ctx.db.get(buyerId) : null;
-      if (!buyer) throw new ConvexError("Your session is out of date. Please log in again.");
+    if (args.sessionToken) {
+      buyer = await getSessionUser(ctx, args.sessionToken);
+      if (!buyer) throw new ConvexError("Your login has expired. Please log in again.");
     }
 
     let referralCode: string | undefined;
