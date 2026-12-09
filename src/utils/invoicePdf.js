@@ -16,19 +16,17 @@ const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(
 
 const WATERMARKS = { open: "DRAFT", paid: "PAID", cancelled: "CANCELLED" };
 
-export function buildInvoicePdfModel({ invoice, summary, paymentInfo, deliveryLocation }) {
+export function buildInvoicePdfModel({ invoice, summary, paymentInfo }) {
     const money = (n) => ["", "", formatPdfAmount(n)];
     const rows = summary.lines.map((l) => [l.name, String(l.qty), formatPdfAmount(l.unitPrice), formatPdfAmount(l.amount)]);
     rows.push(["Additional logo fees", ...money(summary.logoFees)]);
     if (summary.memberDiscounts > 0) rows.push(["Member discounts", ...money(-summary.memberDiscounts)]);
     if (summary.reconciliation !== 0) rows.push(["Other order adjustments", ...money(summary.reconciliation)]);
+    if (summary.deliveryFees > 0) rows.push(["Delivery", ...money(summary.deliveryFees)]);
     for (const line of summary.adjustmentLines) {
         const adj = invoice.adjustments.find((a) => a.id === line.id);
         const label = adj?.mode === "percent" ? `${line.label} (${adj.value}%)` : line.label;
         rows.push([label, ...money(line.amount)]);
-    }
-    if (summary.deliveryFees > 0) {
-        rows.push([deliveryLocation ? `Delivery to ${deliveryLocation}` : "Delivery", ...money(summary.deliveryFees)]);
     }
 
     const e = invoice.entity;

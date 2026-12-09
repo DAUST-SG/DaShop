@@ -1,7 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { buildInvoicePdfModel } from "./invoicePdf.js";
 
-const adjustments = [{ id: "a1", label: "Bulk discount", kind: "discount", mode: "percent", value: 10 }];
+const adjustments = [
+    { id: "a1", label: "Bulk discount", kind: "discount", mode: "percent", value: 10 },
+    { id: "a2", label: "Delivery to Ngor", kind: "fee", mode: "fixed", value: 5000 },
+];
 const summary = {
     lines: [
         { name: "Hoodie", unitPrice: 15000, qty: 20, amount: 300000 },
@@ -9,9 +12,12 @@ const summary = {
     ],
     logoFees: 6500,
     memberDiscounts: 2000,
-    deliveryFees: 5000,
+    deliveryFees: 0,
     reconciliation: 0,
-    adjustmentLines: [{ id: "a1", label: "Bulk discount", amount: -31950 }],
+    adjustmentLines: [
+        { id: "a1", label: "Bulk discount", amount: -31950 },
+        { id: "a2", label: "Delivery to Ngor", amount: 5000 },
+    ],
     total: 292550,
 };
 const invoice = {
@@ -24,7 +30,7 @@ const invoice = {
     notes: "Thanks",
 };
 const build = (over = {}) =>
-    buildInvoicePdfModel({ invoice: { ...invoice, ...over.invoice }, summary: { ...summary, ...over.summary }, paymentInfo: "Wave 77", deliveryLocation: "Ngor", ...over.extra });
+    buildInvoicePdfModel({ invoice: { ...invoice, ...over.invoice }, summary: { ...summary, ...over.summary }, paymentInfo: "Wave 77", ...over.extra });
 
 describe("buildInvoicePdfModel", () => {
     it("builds rows and total from the spec example", () => {
@@ -41,13 +47,20 @@ describe("buildInvoicePdfModel", () => {
         expect(m.notes).toBe("Thanks");
     });
 
-    it("omits optional rows and uses plain Delivery without location", () => {
-        const m = build({ summary: { memberDiscounts: 0, reconciliation: 0 }, extra: { deliveryLocation: undefined } });
-        expect(m.rows.map((r) => r[0])).not.toContain("Member discounts");
-        expect(m.rows.map((r) => r[0])).not.toContain("Other order adjustments");
-        expect(m.rows.at(-1)[0]).toBe("Delivery");
-        const none = build({ summary: { deliveryFees: 0 } });
-        expect(none.rows.map((r) => r[0].startsWith("Delivery"))).not.toContain(true);
+    it("omits optional rows when zero", () => {
+        const m = build({ summary: { memberDiscounts: 0, reconciliation: 0 } });
+        const labels = m.rows.map((r) => r[0]);
+        expect(labels).not.toContain("Member discounts");
+        expect(labels).not.toContain("Other order adjustments");
+        expect(labels).not.toContain("Delivery");
+    });
+
+    it("puts the order Delivery row before the adjustment rows", () => {
+        const m = build({ summary: { deliveryFees: 3000 } });
+        const labels = m.rows.map((r) => r[0]);
+        expect(m.rows).toContainEqual(["Delivery", "", "", "3,000 CFA"]);
+        expect(labels.indexOf("Delivery")).toBeLessThan(labels.indexOf("Bulk discount (10%)"));
+        expect(labels.slice(-2)).toEqual(["Bulk discount (10%)", "Delivery to Ngor"]);
     });
 
     it("adds an Other order adjustments row when reconciliation is nonzero", () => {

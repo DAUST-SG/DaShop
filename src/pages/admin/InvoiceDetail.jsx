@@ -83,12 +83,10 @@ export default function InvoiceDetail() {
         setPdfBusy(true);
         try {
             // Use the saved server summary, never the unsaved draft.
-            const locations = [...new Set(orders.map((o) => o.customer?.location).filter(Boolean))];
             await downloadInvoicePdf({
                 invoice,
                 summary: data.summary,
                 paymentInfo: paymentInfo ?? "",
-                deliveryLocation: locations.length === 1 ? locations[0] : undefined,
             });
         } catch (err) {
             setError(err?.message || "Could not generate the PDF.");
