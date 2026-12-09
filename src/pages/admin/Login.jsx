@@ -67,7 +67,7 @@ export default function AdminLogin() {
                                     type="email"
                                     value={email}
                                     onChange={(e) => setEmail(e.target.value)}
-                                    placeholder="you@mydaust.org"
+                                    placeholder="you@example.com"
                                     className="w-full bg-brand-navy border border-gray-800 rounded-2xl px-6 py-4 text-white placeholder-gray-600 focus:border-brand-orange/50 focus:ring-1 focus:ring-brand-orange/30 outline-none transition-all"
                                     required
                                 />
