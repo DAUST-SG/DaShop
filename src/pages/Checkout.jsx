@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useCart } from "../context/CartContext.jsx";
-import { Shield, ChevronLeft, Lock, Info, AlertCircle, Package, ChevronUp } from "lucide-react";
+import { Shield, ChevronLeft, Lock, Info, AlertCircle, Package, ChevronUp, Users } from "lucide-react";
 import { formatPrice } from "../utils/format.js";
 import Button from "../components/ui/Button";
 
@@ -39,7 +39,16 @@ export default function Checkout() {
   const [couponLoading, setCouponLoading] = useState(false);
   const [couponError, setCouponError] = useState("");
 
+  // Group order (invoice) code state
+  const [groupOpen, setGroupOpen] = useState(false);
+  const [groupInput, setGroupInput] = useState("");
+  const [groupOrder, setGroupOrder] = useState(null); // { code, entityName }
+  const [groupError, setGroupError] = useState("");
+  const [groupLoading, setGroupLoading] = useState(false);
+
+  const navigate = useNavigate();
   const placeOrder = useAction(api.checkout.placeOrder);
+  const checkGroupCode = useMutation(api.invoices.checkCode);
   const applyReferralCodeMutation = useMutation(api.referrals.applyReferralCode);
   const applyCouponMutation = useMutation(api.referrals.applyCoupon);
 
@@ -102,6 +111,32 @@ export default function Checkout() {
       }),
     [items]
   );
+
+  const handleApplyGroupCode = async () => {
+    const code = groupInput.trim().toUpperCase();
+    if (!code) return;
+    setGroupError("");
+    setGroupLoading(true);
+    try {
+      const result = await checkGroupCode({ code });
+      if (result?.error) {
+        setGroupError(result.error);
+        setGroupOrder(null);
+      } else {
+        setGroupOrder({ code, entityName: result.entityName });
+        // Group orders are invoiced: no discounts apply.
+        setAppliedReferral(null);
+        setReferralInput("");
+        setCouponApplied(false);
+        setCouponResult(null);
+      }
+    } catch (err) {
+      setGroupError(err.data || err.message || "Could not check this code.");
+      setGroupOrder(null);
+    } finally {
+      setGroupLoading(false);
+    }
+  };
 
   const handleApplyReferral = async () => {
     if (!referralInput.trim()) return;
@@ -169,7 +204,7 @@ export default function Checkout() {
     setLoading(true);
     try {
       // The server prices the cart, creates the order and the NabooPay payment.
-      const { checkoutUrl } = await placeOrder({
+      const { orderId, checkoutUrl, invoiced } = await placeOrder({
         customer: {
           name: form.name,
           phone: form.phone,
@@ -177,10 +212,15 @@ export default function Checkout() {
         },
         items: lines,
         ...(session?.sessionToken ? { sessionToken: session.sessionToken } : {}),
-        ...(appliedReferral ? { referralCode: appliedReferral.code || referralInput.trim().toUpperCase() } : {}),
-        ...(couponApplied ? { couponApplied: true } : {}),
+        ...(groupOrder ? { invoiceCode: groupOrder.code } : {}),
+        ...(!groupOrder && appliedReferral ? { referralCode: appliedReferral.code || referralInput.trim().toUpperCase() } : {}),
+        ...(!groupOrder && couponApplied ? { couponApplied: true } : {}),
       });
 
+      if (invoiced) {
+        navigate(`/order/success/${orderId}`);
+        return;
+      }
       window.location.href = checkoutUrl;
     } catch (err) {
       const msg = err.message || "";
@@ -287,6 +327,40 @@ export default function Checkout() {
               )}
             </div>
 
+            {/* Group order code */}
+            <div className="border border-gray-200 rounded-2xl p-5 sm:p-6 space-y-4">
+              <button
+                type="button"
+                onClick={() => setGroupOpen((o) => !o)}
+                aria-expanded={groupOpen}
+                className="w-full flex items-center justify-between text-sm font-black text-brand-navy uppercase tracking-wider transition-all"
+              >
+                <span className="flex items-center gap-2"><Users size={16} className="text-brand-orange" /> Group order code</span>
+                <ChevronUp size={16} className={`text-gray-400 transition-all ${groupOpen ? "" : "rotate-180"}`} />
+              </button>
+              {groupOrder ? (
+                <div className="bg-green-50 border border-green-200 rounded-xl p-4 flex items-center justify-between">
+                  <p className="text-xs font-black text-green-800">Ordering as part of {groupOrder.entityName}. Nothing to pay now.</p>
+                  <button type="button" onClick={() => { setGroupOrder(null); setGroupInput(""); }} className="text-xs font-bold text-gray-400 hover:text-red-500 transition-all">Remove</button>
+                </div>
+              ) : groupOpen && (
+                <div className="flex gap-3">
+                  <input
+                    type="text"
+                    value={groupInput}
+                    onChange={(e) => setGroupInput(e.target.value)}
+                    placeholder="Enter group code"
+                    className="flex-1 h-12 bg-white border border-gray-100 rounded-xl px-4 text-brand-navy font-bold text-sm uppercase focus:ring-2 focus:ring-brand-orange/10 focus:border-brand-orange outline-none transition-all"
+                  />
+                  <Button type="button" onClick={handleApplyGroupCode} loading={groupLoading} className="h-12 px-5 !text-xs !rounded-xl">
+                    Apply
+                  </Button>
+                </div>
+              )}
+              {groupError && !groupOrder && <p className="text-xs text-red-500 font-bold">{groupError}</p>}
+            </div>
+
+            {!groupOrder && (<>
             {/* Referral Code */}
             <div className="border border-gray-200 rounded-2xl p-5 sm:p-6 space-y-4">
               <h3 className="text-sm font-black text-brand-navy uppercase tracking-wider">Referral Code</h3>
@@ -350,7 +424,16 @@ export default function Checkout() {
                 <button type="button" onClick={() => { setCouponApplied(false); setCouponResult(null); }} className="text-xs font-bold text-gray-400 hover:text-red-500 transition-colors">Remove</button>
               </div>
             )}
+            </>)}
 
+            {groupOrder ? (
+            <div className="bg-blue-50 border border-blue-100 rounded-2xl p-5 sm:p-6 flex gap-3">
+              <Info size={18} className="text-blue-500 flex-shrink-0 mt-0.5" />
+              <p className="text-xs text-blue-700 leading-relaxed font-medium">
+                This order will be added to {groupOrder.entityName}'s group invoice. No online payment is needed.
+              </p>
+            </div>
+            ) : (
             <div className="border border-gray-200 rounded-2xl p-5 sm:p-6 space-y-5 sm:space-y-6">
               <h3 className="text-base sm:text-lg font-black text-brand-navy tracking-tight">Payment Method</h3>
 
@@ -367,6 +450,7 @@ export default function Checkout() {
                 </p>
               </div>
             </div>
+            )}
 
             <div className="bg-white rounded-2xl sm:rounded-3xl p-5 sm:p-8 border border-gray-100 shadow-sm mt-8 sm:mt-12 space-y-6">
               <div className="flex items-center gap-3 sm:gap-4 text-brand-navy">
@@ -383,7 +467,7 @@ export default function Checkout() {
               loading={loading}
               className="w-full h-16 sm:h-20 rounded-2xl sm:rounded-[1.5rem] !text-base sm:!text-lg shadow-2xl shadow-brand-orange/20 mt-6 sm:mt-8 font-bold active:scale-[0.98]"
             >
-              Proceed to Payment
+              {groupOrder ? "Place group order" : "Proceed to Payment"}
             </Button>
           </form>
         </div>
