@@ -228,8 +228,12 @@ New `convex/invoiceMath.ts`, pure like `convex/pricing.ts` and used by both serv
 - **Orders placed with the code** have no earlier status. When removed or when the
   invoice is cancelled, they become `Cancelled`.
 - **Fulfilment vs payment are separate.** `invoiceId` plus the invoice's status is the
-  payment truth for a linked order. Its order status may move on to Processing / Shipped /
-  Delivered (subject to the owner's answer below).
+  payment truth for a linked order.
+  - **Owner's decision: no production before payment.** While the invoice isn't Paid,
+    linked orders can't be moved to Processing / Shipped / Delivered. They stay
+    `Invoiced`; this is blocked server-side in `updateStatus` / `bulkUpdateStatus`, and the
+    buttons are hidden in the UI.
+  - Once the invoice is Paid, the orders follow the normal fulfilment flow.
   - **Mark paid** only promotes orders still in `Invoiced` to `Paid`. It never moves an
     order backwards.
   - **Dashboard:** an order linked to an invoice that isn't Paid is **not** counted as
