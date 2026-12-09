@@ -5,12 +5,14 @@ import { api } from "../../../convex/_generated/api";
 import { ArrowLeft, Copy, Check, Download, Trash2, Loader2 } from "lucide-react";
 import LoadingSpinner from "../../components/ui/LoadingSpinner";
 import ProfitPanel from "../../components/admin/invoice/ProfitPanel";
+import InvoiceSettingsCard from "../../components/admin/invoice/InvoiceSettingsCard";
 import AdjustmentsEditor from "../../components/admin/invoice/AdjustmentsEditor";
 import { STATUS_STYLES } from "../../components/admin/invoice/statusStyles";
 import { formatPrice } from "../../utils/format.js";
 import { useAdmin } from "../../context/AdminContext";
 import { computeInvoice, computeCost } from "../../../convex/invoiceMath";
 import { downloadInvoicePdf } from "../../utils/invoicePdf.js";
+import { errorMessage } from "../../utils/errorMessage.js";
 
 const card = "bg-white border border-gray-100 rounded-[2rem] p-6 shadow-sm";
 const btn = "h-11 px-5 rounded-xl text-xs font-black uppercase tracking-widest transition-all disabled:opacity-50";
@@ -57,7 +59,7 @@ export default function InvoiceDetail() {
         try {
             await fn();
         } catch (err) {
-            setError(err?.data || err?.message || "Something went wrong.");
+            setError(errorMessage(err));
         } finally {
             setBusy(false);
         }
@@ -69,8 +71,11 @@ export default function InvoiceDetail() {
             setDraft(null);
         });
 
+    const saveSettings = (patch) => run(() => update({ adminToken, id, ...patch }));
+
     const onMarkPaid = () => {
-        if (!window.confirm(`Mark ${invoice.number} as paid? Total: ${formatPrice(summary.total)}. Its orders will move to Paid.`)) return;
+        // The server records the saved total, so confirm that one, not the draft.
+        if (!window.confirm(`Mark ${invoice.number} as paid? Total: ${formatPrice(data.summary.total)}. Its orders will move to Paid.`)) return;
         run(() => markPaid({ adminToken, id }));
     };
     const onCancel = () => {
@@ -89,7 +94,7 @@ export default function InvoiceDetail() {
                 paymentInfo: paymentInfo ?? "",
             });
         } catch (err) {
-            setError(err?.message || "Could not generate the PDF.");
+            setError(errorMessage(err, "Could not generate the PDF."));
         } finally {
             setPdfBusy(false);
         }
@@ -141,10 +146,10 @@ export default function InvoiceDetail() {
             </div>
 
             <div className="flex flex-wrap gap-2">
-                {canAct && isOpen && <button disabled={busy} onClick={() => run(() => close({ adminToken, id }))} className={`${btn} bg-brand-navy text-white hover:bg-brand-orange`}>Close</button>}
+                {canAct && isOpen && <button disabled={busy || dirty} title={dirty ? "Save adjustments first" : undefined} onClick={() => run(() => close({ adminToken, id }))} className={`${btn} bg-brand-navy text-white hover:bg-brand-orange`}>Close</button>}
                 {canAct && invoice.status === "issued" && <button disabled={busy} onClick={() => run(() => reopen({ adminToken, id }))} className={`${btn} border border-gray-200`}>Reopen</button>}
-                {canAct && data.canEdit && <button disabled={busy} onClick={onMarkPaid} className={`${btn} bg-emerald-600 text-white hover:bg-emerald-700`}>Mark paid</button>}
-                {canAct && data.canEdit && <button disabled={busy} onClick={onCancel} className={`${btn} border border-red-200 text-red-600 hover:bg-red-50`}>Cancel</button>}
+                {canAct && data.canEdit && <button disabled={busy || dirty} title={dirty ? "Save adjustments first" : undefined} onClick={onMarkPaid} className={`${btn} bg-emerald-600 text-white hover:bg-emerald-700`}>Mark paid</button>}
+                {canAct && data.canEdit && <button disabled={busy || dirty} title={dirty ? "Save adjustments first" : undefined} onClick={onCancel} className={`${btn} border border-red-200 text-red-600 hover:bg-red-50`}>Cancel</button>}
                 <button
                     disabled={dirty || pdfBusy}
                     title={dirty ? "Save adjustments first" : undefined}
@@ -157,6 +162,14 @@ export default function InvoiceDetail() {
 
             <div className="grid lg:grid-cols-3 gap-6">
                 <div className="lg:col-span-2 space-y-6">
+                    <InvoiceSettingsCard
+                        key={JSON.stringify([invoice.entity, invoice.maxItems, invoice.closesAt, invoice.dueDate, invoice.notes])}
+                        invoice={invoice}
+                        canEdit={canEdit}
+                        busy={busy}
+                        onSave={saveSettings}
+                    />
+
                     <div className={card}>
                         <h3 className="text-xs font-black uppercase tracking-widest text-gray-400 mb-3">Items</h3>
                         <table className="w-full text-sm">

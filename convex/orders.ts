@@ -452,6 +452,8 @@ export const updateByNabooPayId = internalMutation({
   },
 });
 
+const INVOICED_ONLY_MESSAGE = "Orders become Invoiced only by joining an invoice.";
+
 export const updateStatus = mutation({
   args: {
     id: v.id("orders"),
@@ -460,6 +462,7 @@ export const updateStatus = mutation({
   },
   handler: async (ctx, args) => {
     await requirePermission(ctx, args.adminToken, "orders");
+    if (args.status === "Invoiced") throw new ConvexError(INVOICED_ONLY_MESSAGE);
     const order = await ctx.db.get(args.id);
     await assertInvoiceAllows(ctx, order, "status", args.status);
     const history = order?.statusHistory ?? [];
@@ -479,6 +482,7 @@ export const bulkUpdateStatus = mutation({
   },
   handler: async (ctx, args) => {
     await requirePermission(ctx, args.adminToken, "orders");
+    if (args.status === "Invoiced") throw new ConvexError(INVOICED_ONLY_MESSAGE);
     const now = Date.now();
     for (const id of args.ids) {
       await assertInvoiceAllows(ctx, await ctx.db.get(id), "status", args.status);

@@ -48,8 +48,9 @@ describe("buildInvoicePdfModel", () => {
     });
 
     it("omits optional rows when zero", () => {
-        const m = build({ summary: { memberDiscounts: 0, reconciliation: 0 } });
+        const m = build({ summary: { memberDiscounts: 0, reconciliation: 0, logoFees: 0 } });
         const labels = m.rows.map((r) => r[0]);
+        expect(labels).not.toContain("Additional logo fees");
         expect(labels).not.toContain("Member discounts");
         expect(labels).not.toContain("Other order adjustments");
         expect(labels).not.toContain("Delivery");

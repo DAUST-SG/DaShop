@@ -46,6 +46,7 @@ export function buildPackingSlipHtml(order, invoiceNumber) {
     order.logoFees > 0 ? row('Additional logo fees', formatPrice(order.logoFees)) : '',
     order.referralDiscount > 0 ? row('Referral discount', '-' + formatPrice(order.referralDiscount), ' style="color:green"') : '',
     order.couponDiscount > 0 ? row('Coupon discount', '-' + formatPrice(order.couponDiscount), ' style="color:green"') : '',
+    order.discount > 0 ? row('Discount', '-' + formatPrice(order.discount), ' style="color:green"') : '',
     order.deliveryFee > 0 ? row('Delivery', formatPrice(order.deliveryFee)) : '',
   ].filter(Boolean).join('\n  ');
 

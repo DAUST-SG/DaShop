@@ -66,6 +66,13 @@ describe('Orders invoice integration', () => {
     expect(html).toContain('Invoice: INV-2026-0001');
   });
 
+  it('packing slip prints a Discount row for a legacy order discount', () => {
+    const html = buildPackingSlipHtml(order({ discount: 500 }));
+    expect(html).toContain('>Discount<');
+    expect(html).toContain('-');
+    expect(buildPackingSlipHtml(order())).not.toContain('>Discount<');
+  });
+
   const mockData = (orders, invoices) => {
     const none = [];
     useQuery.mockImplementation((ref) => {
@@ -102,5 +109,61 @@ describe('Orders invoice integration', () => {
     }
     expect(screen.queryByRole('button', { name: /^Delete$/ })).not.toBeInTheDocument();
     expect(screen.queryByText('Mark as Gift')).not.toBeInTheDocument();
+  });
+
+  describe('refund and bulk controls', () => {
+    const paidInvoice = [{ _id: 'inv1', number: 'INV-2026-0001', status: 'paid', entity: { name: 'Club' } }];
+
+    it('refunds a linked order on NabooPay without calling updateStatus and says so', async () => {
+      const calls = {};
+      useMutation.mockImplementation((ref) => (calls[ref] ??= vi.fn().mockResolvedValue(null)));
+      const refund = vi.fn().mockResolvedValue({});
+      useAction.mockImplementation((ref) => (ref === 'n.r' ? refund : vi.fn()));
+      vi.spyOn(window, 'confirm').mockReturnValue(true);
+      const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+      mockData([order({ status: 'Paid', naboopayOrderId: 'nb1', invoiceSource: 'code' })], paidInvoice);
+      const user = userEvent.setup();
+      render(<MemoryRouter><AdminOrders /></MemoryRouter>);
+      await user.click(screen.getByText('ORD-1'));
+      await user.click(screen.getByRole('button', { name: /^Refund$/ }));
+      expect(refund).toHaveBeenCalled();
+      expect(calls['o.us']).not.toHaveBeenCalled();
+      expect(alertSpy).toHaveBeenCalledTimes(1);
+      expect(alertSpy).toHaveBeenCalledWith('Refunded on NabooPay. The order stays on its invoice.');
+    });
+
+    it('shows no Refund button for a linked order without a NabooPay transaction, an Invoiced one, or a manual link', async () => {
+      const user = userEvent.setup();
+      for (const o of [
+        order({ status: 'Paid' }),
+        order({ status: 'Invoiced', naboopayOrderId: 'nb1' }),
+        order({ status: 'Paid', naboopayOrderId: 'nb1', invoiceSource: 'manual' }),
+      ]) {
+        mockData([o], paidInvoice);
+        const { unmount } = render(<MemoryRouter><AdminOrders /></MemoryRouter>);
+        await user.click(screen.getByText('ORD-1'));
+        expect(screen.queryByRole('button', { name: /^Refund$/ })).not.toBeInTheDocument();
+        unmount();
+      }
+    });
+
+    it('does not offer Invoiced in the bulk status list but keeps it in the filters', async () => {
+      mockData([order({ status: 'Pending Payment', invoiceId: undefined })], []);
+      const user = userEvent.setup();
+      render(<MemoryRouter><AdminOrders /></MemoryRouter>);
+      await user.click(screen.getAllByRole('checkbox')[0]);
+      const select = screen.getByDisplayValue('Change status to...');
+      expect([...select.options].map((o) => o.value)).not.toContain('Invoiced');
+      expect(screen.getByRole('option', { name: 'Invoiced' })).toBeInTheDocument();
+    });
+
+    it('lets a partner with the invoices permission add orders to an invoice', async () => {
+      useAdmin.mockReturnValue({ adminToken: 't', adminRole: 'partner', hasPermission: (p) => p === 'invoices' || p === 'orders' });
+      mockData([order({ status: 'Paid', invoiceId: undefined })], []);
+      const user = userEvent.setup();
+      render(<MemoryRouter><AdminOrders /></MemoryRouter>);
+      await user.click(screen.getAllByRole('checkbox')[0]);
+      expect(screen.getByRole('button', { name: /Add to invoice/ })).toBeInTheDocument();
+    });
   });
 });

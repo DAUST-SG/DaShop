@@ -1,3 +1,4 @@
+import { errorMessage } from "../../utils/errorMessage.js";
 import React, { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery, useMutation } from "convex/react";
@@ -36,7 +37,7 @@ function NewInvoiceModal({ onClose }) {
             const res = await create(args);
             navigate(`/admin/invoices/${res.id}`);
         } catch (err) {
-            setError(err?.data || err?.message || "Could not create the invoice.");
+            setError(errorMessage(err, "Could not create the invoice."));
             setSaving(false);
         }
     };
@@ -93,7 +94,7 @@ function PaymentInfoCard() {
             await save({ adminToken, text });
             setMsg("Saved.");
         } catch (err) {
-            setMsg(err?.data || err?.message || "Could not save.");
+            setMsg(errorMessage(err, "Could not save."));
         }
     };
 

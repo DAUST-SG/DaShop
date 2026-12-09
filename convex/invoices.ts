@@ -24,6 +24,23 @@ function cleanEntityName(name: string): string {
     return trimmed;
 }
 
+function assertMaxLength(value: string | undefined, max: number, label: string) {
+    if (value !== undefined && value.length > max) throw new Error(`${label} must be at most ${max} characters.`);
+}
+
+function cleanEntity(entity: { name: string; contactName?: string; phone?: string; email?: string }) {
+    assertMaxLength(entity.contactName, 100, "Contact name");
+    assertMaxLength(entity.phone, 100, "Phone");
+    assertMaxLength(entity.email, 200, "Email");
+    return { ...entity, name: cleanEntityName(entity.name) };
+}
+
+const NOTES_MAX = 1000;
+
+function countItems(orders: any[]): number {
+    return orders.reduce((sum, o) => sum + o.items.reduce((s: number, i: any) => s + i.qty, 0), 0);
+}
+
 // Shared by close, the hourly cron and the pay/cancel flows: open -> issued.
 export async function issueInvoice(ctx: any, invoice: any, now: number) {
     const patch: Record<string, number> = { issuedAt: now };
@@ -31,8 +48,8 @@ export async function issueInvoice(ctx: any, invoice: any, now: number) {
     await ctx.db.patch(invoice._id, { status: "issued", ...patch });
 }
 
-function assertValidMaxItems(maxItems: number | undefined) {
-    if (maxItems !== undefined && (!Number.isInteger(maxItems) || maxItems < 1)) {
+function assertValidMaxItems(maxItems: number | null | undefined) {
+    if (maxItems !== undefined && maxItems !== null && (!Number.isInteger(maxItems) || maxItems < 1)) {
         throw new Error("Max items must be a positive whole number.");
     }
 }
@@ -106,7 +123,8 @@ export const create = mutation({
     handler: async (ctx, args) => {
         await requirePermission(ctx, args.adminToken, "invoices");
         assertValidMaxItems(args.maxItems);
-        const entity = { ...args.entity, name: cleanEntityName(args.entity.name) };
+        assertMaxLength(args.notes, NOTES_MAX, "Notes");
+        const entity = cleanEntity(args.entity);
         const now = Date.now();
 
         let code = "";
@@ -159,8 +177,9 @@ export const update = mutation({
             phone: v.optional(v.string()),
             email: v.optional(v.string()),
         })),
-        maxItems: v.optional(v.number()),
-        closesAt: v.optional(v.number()),
+        // null clears the field.
+        maxItems: v.optional(v.union(v.number(), v.null())),
+        closesAt: v.optional(v.union(v.number(), v.null())),
         dueDate: v.optional(v.number()),
         notes: v.optional(v.string()),
         adjustments: v.optional(v.array(adjustmentValidator)),
@@ -173,9 +192,10 @@ export const update = mutation({
         assertValidMaxItems(args.maxItems);
 
         const patch: Record<string, unknown> = {};
-        if (args.entity) patch.entity = { ...args.entity, name: cleanEntityName(args.entity.name) };
-        if (args.maxItems !== undefined) patch.maxItems = args.maxItems;
-        if (args.closesAt !== undefined) patch.closesAt = args.closesAt;
+        assertMaxLength(args.notes, NOTES_MAX, "Notes");
+        if (args.entity) patch.entity = cleanEntity(args.entity);
+        if (args.maxItems !== undefined) patch.maxItems = args.maxItems === null ? undefined : args.maxItems;
+        if (args.closesAt !== undefined) patch.closesAt = args.closesAt === null ? undefined : args.closesAt;
         if (args.dueDate !== undefined) patch.dueDate = args.dueDate;
         if (args.notes !== undefined) patch.notes = args.notes;
         if (args.adjustments) {
@@ -189,6 +209,13 @@ export const update = mutation({
         }
         await ctx.db.patch(args.id, patch);
         await logAudit(ctx, args.adminToken, "invoice.update", invoice.number, `Updated: ${Object.keys(patch).join(", ") || "nothing"}`);
+        // Lowering the limit to or below what is already ordered closes the group, as
+        // createOrder does when the limit is reached.
+        const maxItems = patch.maxItems as number | undefined;
+        if (invoice.status === "open" && maxItems !== undefined && countItems(await loadOrders(ctx, args.id)) >= maxItems) {
+            await issueInvoice(ctx, { ...invoice, ...patch }, Date.now());
+            await logAudit(ctx, args.adminToken, "invoice.close", invoice.number, "Item limit reached");
+        }
     },
 });
 
@@ -244,10 +271,18 @@ export const linkOrders = mutation({
             const order = await ctx.db.get(id);
             if (!order) throw new Error("Order not found.");
             if (order.invoiceId) throw new Error(`Order ${order.orderId} is already on an invoice.`);
+            if (order.isGift) throw new Error(`Order ${order.orderId} is a gift order and cannot be added to an invoice.`);
             if (!LINKABLE.includes(order.status)) {
                 throw new Error(`Order ${order.orderId} is ${order.status}; only Pending Payment, Expired or Failed orders can be added.`);
             }
             orders.push(order);
+        }
+
+        if (invoice.maxItems !== undefined) {
+            const total = countItems(await loadOrders(ctx, args.invoiceId)) + countItems(orders);
+            if (total > invoice.maxItems) {
+                throw new Error(`Adding these orders would exceed the invoice's item limit of ${invoice.maxItems}.`);
+            }
         }
 
         const now = Date.now();
@@ -263,6 +298,9 @@ export const linkOrders = mutation({
                 await ctx.scheduler.runAfter(0, internal.naboopay.deleteTransactionInternal, { naboopayOrderId: order.naboopayOrderId });
             }
             await logAudit(ctx, args.adminToken, "invoice.add_order", invoice.number, `Added ${order.orderId}`);
+        }
+        if (invoice.maxItems !== undefined && countItems(await loadOrders(ctx, args.invoiceId)) === invoice.maxItems) {
+            await issueInvoice(ctx, invoice, now);
         }
         return { linked: orders.length };
     },
@@ -310,7 +348,7 @@ export const markPaid = mutation({
         if (summary.total <= 0) throw new Error("The invoice total must be greater than zero.");
 
         const now = Date.now();
-        if (invoice.issuedAt === undefined) await ctx.db.patch(args.id, { issuedAt: now });
+        if (invoice.status === "open") await issueInvoice(ctx, invoice, now);
         for (const order of orders) {
             if (order.status !== "Invoiced") continue;
             await ctx.db.patch(order._id, {

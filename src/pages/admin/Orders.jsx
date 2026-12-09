@@ -1,3 +1,4 @@
+import { errorMessage } from "../../utils/errorMessage.js";
 import React, { useState, useMemo } from "react";
 import { useQuery, useMutation, useAction } from "convex/react";
 import { api } from "../../../convex/_generated/api";
@@ -181,7 +182,7 @@ export default function AdminOrders() {
             setSelectedIds(new Set());
             setBulkStatus("");
         } catch (err) {
-            alert(err?.data || err?.message || "Failed to bulk update orders.");
+            alert(errorMessage(err, "Failed to bulk update orders."));
         } finally {
             setIsBulkUpdating(false);
         }
@@ -197,7 +198,7 @@ export default function AdminOrders() {
             setPickedInvoiceId("");
             setShowInvoicePicker(false);
         } catch (err) {
-            setInvoiceError(err?.data || err?.message || "Failed to add orders to invoice.");
+            setInvoiceError(errorMessage(err, "Failed to add orders to invoice."));
         } finally {
             setIsLinking(false);
         }
@@ -247,7 +248,7 @@ export default function AdminOrders() {
             }
             await updateStatus({ id, status: newStatus, adminToken });
         } catch (err) {
-            alert(err?.data || err?.message || "Failed to update order status. Please try again.");
+            alert(errorMessage(err, "Failed to update order status. Please try again."));
         }
     };
 
@@ -257,9 +258,20 @@ export default function AdminOrders() {
         setRefunding(true);
         try {
             await refundNabooTransaction({ naboopayOrderId: selectedOrder.naboopayOrderId, adminToken });
-            await updateStatus({ id: selectedOrder._id, status: "Refunded", adminToken });
         } catch (err) {
-            alert(`Refund failed: ${err?.message || "Unknown error"}`);
+            alert(`Refund failed: ${errorMessage(err, "Unknown error")}`);
+            setRefunding(false);
+            return;
+        }
+        try {
+            if (selectedOrder.invoiceId) {
+                // The server does not allow a linked order to be set to Refunded.
+                alert("Refunded on NabooPay. The order stays on its invoice.");
+            } else {
+                await updateStatus({ id: selectedOrder._id, status: "Refunded", adminToken });
+            }
+        } catch (err) {
+            alert(`Refunded on NabooPay, but the order status could not be updated: ${errorMessage(err, "Unknown error")}`);
         } finally {
             setRefunding(false);
         }
@@ -345,7 +357,7 @@ export default function AdminOrders() {
                                     className="text-xs font-bold bg-white border border-gray-200 rounded-lg px-2 py-1.5 flex-1 focus:outline-none focus:ring-2 focus:ring-brand-orange/20"
                                 >
                                     <option value="">Change status to...</option>
-                                    {ALL_STATUSES.filter(s => s !== "All").map(s => <option key={s} value={s}>{s}</option>)}
+                                    {ALL_STATUSES.filter(s => s !== "All" && s !== "Invoiced").map(s => <option key={s} value={s}>{s}</option>)}
                                 </select>
                                 <button
                                     onClick={handleBulkUpdate}
@@ -354,7 +366,7 @@ export default function AdminOrders() {
                                 >
                                     {isBulkUpdating ? "Updating..." : "Apply"}
                                 </button>
-                                {canInvoice && !isPartner && (
+                                {canInvoice && (
                                     <button
                                         onClick={() => { setShowInvoicePicker(v => !v); setInvoiceError(""); }}
                                         className="px-3 py-1.5 bg-sky-600 text-white text-xs font-black rounded-lg hover:bg-sky-700 transition-all"
@@ -549,7 +561,7 @@ export default function AdminOrders() {
                                         </button>
                                     </>
                                 )}
-                                {selectedOrder.naboopayOrderId && selectedOrder.status === "Paid" && (
+                                {selectedOrder.naboopayOrderId && selectedOrder.status === "Paid" && selectedOrder.invoiceSource !== "manual" && (
                                     <button
                                         onClick={handleRefund}
                                         disabled={refunding}

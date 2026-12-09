@@ -64,4 +64,63 @@ describe('InvoiceDetail', () => {
     expect(screen.queryByRole('button', { name: /remove/i })).toBeNull();
     expect(screen.queryByText(/Profit/)).toBeNull();
   });
+
+  it('disables Close, Mark paid and Cancel while adjustments are unsaved', async () => {
+    useAdmin.mockReturnValue({ adminToken: 't', hasPermission: () => true });
+    useQuery.mockReturnValue(payload());
+    const user = userEvent.setup();
+    renderPage();
+    expect(screen.getByRole('button', { name: /mark paid/i })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: /add adjustment/i }));
+    for (const name of [/^close$/i, /mark paid/i, /^cancel$/i]) {
+      const b = screen.getByRole('button', { name });
+      expect(b).toBeDisabled();
+      expect(b).toHaveAttribute('title', 'Save adjustments first');
+    }
+  });
+
+  it('confirms Mark paid with the saved server total', async () => {
+    useAdmin.mockReturnValue({ adminToken: 't', hasPermission: () => true });
+    const data = { ...payload(), summary: { total: 17000, lines: [] } };
+    useQuery.mockReturnValue(data);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(screen.getByRole('button', { name: /mark paid/i }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(norm({ textContent: confirm.mock.calls[0][0] })).toContain('17 000 CFA');
+    confirm.mockRestore();
+  });
+
+  it('shows invoice details read-only without inputs for an orders-only admin', () => {
+    useAdmin.mockReturnValue({ adminToken: 't', hasPermission: (p) => p === 'orders' });
+    const data = payload(false, null);
+    data.invoice = { ...data.invoice, entity: { name: 'Club Robotics', contactName: 'Awa Ndiaye', phone: '770001122', email: 'a@b.sn' }, maxItems: 40, notes: 'Pay by Wave' };
+    useQuery.mockReturnValue(data);
+    renderPage();
+    expect(screen.getByText('Invoice details')).toBeInTheDocument();
+    for (const t of ['Awa Ndiaye', '770001122', 'a@b.sn', '40', 'Pay by Wave']) expect(screen.getByText(t)).toBeInTheDocument();
+    expect(screen.queryByLabelText('Item limit')).toBeNull();
+    expect(screen.queryByRole('button', { name: /save details/i })).toBeNull();
+  });
+
+  it('edits the details and sends null to clear the item limit and end date', async () => {
+    useAdmin.mockReturnValue({ adminToken: 't', hasPermission: () => true });
+    const data = payload();
+    data.invoice = { ...data.invoice, maxItems: 40, closesAt: new Date('2026-12-31T23:59:59').getTime() };
+    useQuery.mockReturnValue(data);
+    const update = vi.fn().mockResolvedValue(null);
+    useMutation.mockReturnValue(update);
+    const user = userEvent.setup();
+    renderPage();
+    const save = screen.getByRole('button', { name: /save details/i });
+    expect(save).toBeDisabled();
+    await user.clear(screen.getByLabelText('Item limit'));
+    await user.clear(screen.getByLabelText('End date'));
+    await user.type(screen.getByLabelText('Contact name'), 'Awa');
+    await user.click(save);
+    expect(update).toHaveBeenCalledWith({
+      adminToken: 't', id: 'inv1', entity: { name: 'Club Robotics', contactName: 'Awa' }, maxItems: null, closesAt: null,
+    });
+  });
 });

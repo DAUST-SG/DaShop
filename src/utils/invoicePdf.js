@@ -19,7 +19,7 @@ const WATERMARKS = { open: "DRAFT", paid: "PAID", cancelled: "CANCELLED" };
 export function buildInvoicePdfModel({ invoice, summary, paymentInfo }) {
     const money = (n) => ["", "", formatPdfAmount(n)];
     const rows = summary.lines.map((l) => [l.name, String(l.qty), formatPdfAmount(l.unitPrice), formatPdfAmount(l.amount)]);
-    rows.push(["Additional logo fees", ...money(summary.logoFees)]);
+    if (summary.logoFees > 0) rows.push(["Additional logo fees", ...money(summary.logoFees)]);
     if (summary.memberDiscounts > 0) rows.push(["Member discounts", ...money(-summary.memberDiscounts)]);
     if (summary.reconciliation !== 0) rows.push(["Other order adjustments", ...money(summary.reconciliation)]);
     if (summary.deliveryFees > 0) rows.push(["Delivery", ...money(summary.deliveryFees)]);
