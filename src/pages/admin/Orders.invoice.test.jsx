@@ -65,4 +65,42 @@ describe('Orders invoice integration', () => {
     expect(html).toContain('Coupon discount');
     expect(html).toContain('Invoice: INV-2026-0001');
   });
+
+  const mockData = (orders, invoices) => {
+    const none = [];
+    useQuery.mockImplementation((ref) => {
+      if (ref === 'orders.list') return orders;
+      if (ref === 'invoices.list') return invoices;
+      return none;
+    });
+  };
+
+  it('a partner sees the invoice badge', () => {
+    useAdmin.mockReturnValue({ adminToken: 't', adminRole: 'partner', hasPermission: (p) => p === 'orders' });
+    mockData([order({ status: 'Paid' })], [{ _id: 'inv1', number: 'INV-2026-0001', status: 'paid', entity: { name: 'Club' } }]);
+    render(<MemoryRouter><AdminOrders /></MemoryRouter>);
+    expect(screen.getByText('INV-2026-0001').closest('a')).toHaveAttribute('href', '/admin/invoices/inv1');
+  });
+
+  it('falls back to a neutral Invoice badge while the invoice is unknown and hides controls', async () => {
+    mockData([order()], undefined);
+    const user = userEvent.setup();
+    render(<MemoryRouter><AdminOrders /></MemoryRouter>);
+    expect(screen.getByText('Invoice').closest('a')).toHaveAttribute('href', '/admin/invoices/inv1');
+    await user.click(screen.getByText('ORD-1'));
+    expect(screen.queryByRole('button', { name: /^Processing$/ })).not.toBeInTheDocument();
+  });
+
+  it('a paid-invoice linked order shows Processing, Shipped and Delivered but no gift/delete', async () => {
+    useAdmin.mockReturnValue({ adminToken: 't', adminRole: 'partner', hasPermission: (p) => p === 'orders' });
+    mockData([order({ status: 'Paid' })], [{ _id: 'inv1', number: 'INV-2026-0001', status: 'paid', entity: { name: 'Club' } }]);
+    const user = userEvent.setup();
+    render(<MemoryRouter><AdminOrders /></MemoryRouter>);
+    await user.click(screen.getByText('ORD-1'));
+    for (const n of ['Processing', 'Shipped', 'Delivered']) {
+      expect(screen.getByRole('button', { name: new RegExp(`^${n}$`) })).toBeInTheDocument();
+    }
+    expect(screen.queryByRole('button', { name: /^Delete$/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('Mark as Gift')).not.toBeInTheDocument();
+  });
 });

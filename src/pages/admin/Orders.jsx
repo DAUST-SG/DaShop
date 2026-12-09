@@ -41,7 +41,7 @@ export default function AdminOrders() {
     const isPartner = adminRole === "partner";
     const orders = useQuery(api.orders.list, adminToken ? { adminToken } : "skip");
     const products = useQuery(api.products.list) || [];
-    const invoiceList = useQuery(api.invoices.list, adminToken && !isPartner ? { adminToken } : "skip");
+    const invoiceList = useQuery(api.invoices.list, adminToken ? { adminToken } : "skip");
     const linkOrdersMutation = useMutation(api.invoices.linkOrders);
     const invoiceMap = useMemo(
         () => new Map((invoiceList || []).map(i => [i._id, { number: i.number, status: i.status }])),
@@ -180,8 +180,8 @@ export default function AdminOrders() {
             await bulkUpdateStatusMutation({ ids: [...selectedIds], status: bulkStatus, adminToken });
             setSelectedIds(new Set());
             setBulkStatus("");
-        } catch {
-            alert("Failed to bulk update orders.");
+        } catch (err) {
+            alert(err?.data || err?.message || "Failed to bulk update orders.");
         } finally {
             setIsBulkUpdating(false);
         }
@@ -246,8 +246,8 @@ export default function AdminOrders() {
                 }
             }
             await updateStatus({ id, status: newStatus, adminToken });
-        } catch {
-            alert("Failed to update order status. Please try again.");
+        } catch (err) {
+            alert(err?.data || err?.message || "Failed to update order status. Please try again.");
         }
     };
 
@@ -425,13 +425,13 @@ export default function AdminOrders() {
                                             <span className={`text-[9px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full ${getStatusColor(order.status)}`}>
                                                 {order.status}
                                             </span>
-                                            {order.invoiceId && invoiceMap.get(order.invoiceId) && (
+                                            {order.invoiceId && (
                                                 <Link
                                                     to={`/admin/invoices/${order.invoiceId}`}
                                                     onClick={e => e.stopPropagation()}
                                                     className="text-[9px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full bg-sky-50 text-sky-600 hover:bg-sky-100"
                                                 >
-                                                    {invoiceMap.get(order.invoiceId).number}
+                                                    {invoiceMap.get(order.invoiceId)?.number || "Invoice"}
                                                 </Link>
                                             )}
                                             {order.isGift && (
@@ -559,7 +559,7 @@ export default function AdminOrders() {
                                         {refunding ? "Refunding..." : "Refund"}
                                     </button>
                                 )}
-                                {!unpaidLinked && (
+                                {!isLinked && (
                                 <button
                                     onClick={() => setShowDeleteConfirm(true)}
                                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-red-50 text-red-600 hover:bg-red-600 hover:text-white font-bold text-xs uppercase tracking-widest transition-all"
@@ -635,7 +635,7 @@ export default function AdminOrders() {
                             )}
 
                             {/* Gift Toggle */}
-                            {!unpaidLinked && (
+                            {!isLinked && (
                             <div className={`p-4 rounded-2xl border flex items-center justify-between ${selectedOrder.isGift ? "bg-pink-50 border-pink-200" : "bg-gray-50 border-gray-100"}`}>
                                 <div className="flex items-center gap-3">
                                     <Gift size={18} className={selectedOrder.isGift ? "text-pink-500" : "text-gray-400"} />
