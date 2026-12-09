@@ -1,6 +1,6 @@
 import { query, mutation, internalMutation } from "./_generated/server";
 import { internal } from "./_generated/api";
-import { v, ConvexError } from "convex/values";
+import { v, ConvexError, type Infer } from "convex/values";
 import { verifyManagerToken, logAudit, requirePermission, verifyAnyPermission } from "./auth";
 import { getSessionUser } from "./customerSessions";
 import { findOpenInvoiceByCode, issueInvoice } from "./invoices";
@@ -28,7 +28,7 @@ function checkOrderRateLimit(phone: string): { allowed: boolean } {
   return { allowed: true };
 }
 
-function generateOrderId(): string {
+export function generateOrderId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(5));
   const random = Array.from(bytes).map((b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
   return `ORD-${Date.now().toString(36).toUpperCase()}-${random}`;
@@ -87,6 +87,62 @@ export const checkoutItemValidator = v.object({
   }))),
 });
 
+// Prices cart lines from the database: names and unit prices never come from the
+// browser. Shared by checkout and by admins adding items to an invoice.
+export async function priceCheckoutItems(ctx: any, items: Infer<typeof checkoutItemValidator>[]) {
+  return await Promise.all(items.map(async (item) => {
+    assertValidQty(item.qty);
+    const variant = {
+      ...(item.hoodieType ? { hoodieType: item.hoodieType } : {}),
+      ...(item.isCropTop ? { isCropTop: true } : {}),
+      ...(item.color ? { color: item.color } : {}),
+      ...(item.size ? { size: item.size } : {}),
+      ...(item.frontLogo ? { frontLogo: item.frontLogo } : {}),
+      ...(item.backLogo ? { backLogo: item.backLogo } : {}),
+      ...(item.sideLogo ? { sideLogo: item.sideLogo } : {}),
+    };
+
+    if (item.isProductSet) {
+      const setId = ctx.db.normalizeId("productSets", item.productId);
+      const set = setId ? await ctx.db.get(setId) : null;
+      if (!set || set.isActive === false) {
+        throw new ConvexError("A bundle in your cart is no longer available. Please remove it and try again.");
+      }
+      return {
+        stored: {
+          productId: setId as string,
+          name: set.name,
+          qty: item.qty,
+          price: set.specialPrice,
+          isProductSet: true,
+          productSetName: set.name,
+          ...(item.setProducts ? { setProducts: item.setProducts.slice(0, 20) } : {}),
+        },
+        logoFeePerUnit: 0,
+      };
+    }
+
+    const productId = ctx.db.normalizeId("products", item.productId);
+    const product = productId ? await ctx.db.get(productId) : null;
+    if (!product || product.isActive === false) {
+      throw new ConvexError("A product in your cart is no longer available. Please remove it and try again.");
+    }
+    if (product.stock === 0) {
+      throw new ConvexError(`${product.name} is out of stock.`);
+    }
+    return {
+      stored: {
+        productId: productId as string,
+        name: product.name,
+        qty: item.qty,
+        price: unitPrice(product),
+        ...variant,
+      },
+      logoFeePerUnit: logoFeePerUnit(item),
+    };
+  }));
+}
+
 export const checkoutArgs = {
   customer: v.object({
     name: v.string(),
@@ -126,57 +182,7 @@ export const createOrder = internalMutation({
       throw new ConvexError("Cannot use both a referral code and a coupon on the same order.");
     }
 
-    const priced = await Promise.all(args.items.map(async (item) => {
-      assertValidQty(item.qty);
-      const variant = {
-        ...(item.hoodieType ? { hoodieType: item.hoodieType } : {}),
-        ...(item.isCropTop ? { isCropTop: true } : {}),
-        ...(item.color ? { color: item.color } : {}),
-        ...(item.size ? { size: item.size } : {}),
-        ...(item.frontLogo ? { frontLogo: item.frontLogo } : {}),
-        ...(item.backLogo ? { backLogo: item.backLogo } : {}),
-        ...(item.sideLogo ? { sideLogo: item.sideLogo } : {}),
-      };
-
-      if (item.isProductSet) {
-        const setId = ctx.db.normalizeId("productSets", item.productId);
-        const set = setId ? await ctx.db.get(setId) : null;
-        if (!set || set.isActive === false) {
-          throw new ConvexError("A bundle in your cart is no longer available. Please remove it and try again.");
-        }
-        return {
-          stored: {
-            productId: setId as string,
-            name: set.name,
-            qty: item.qty,
-            price: set.specialPrice,
-            isProductSet: true,
-            productSetName: set.name,
-            ...(item.setProducts ? { setProducts: item.setProducts.slice(0, 20) } : {}),
-          },
-          logoFeePerUnit: 0,
-        };
-      }
-
-      const productId = ctx.db.normalizeId("products", item.productId);
-      const product = productId ? await ctx.db.get(productId) : null;
-      if (!product || product.isActive === false) {
-        throw new ConvexError("A product in your cart is no longer available. Please remove it and try again.");
-      }
-      if (product.stock === 0) {
-        throw new ConvexError(`${product.name} is out of stock.`);
-      }
-      return {
-        stored: {
-          productId: productId as string,
-          name: product.name,
-          qty: item.qty,
-          price: unitPrice(product),
-          ...variant,
-        },
-        logoFeePerUnit: logoFeePerUnit(item),
-      };
-    }));
+    const priced = await priceCheckoutItems(ctx, args.items);
 
     // Group order: resolve the open invoice and enforce its item limit.
     const groupInvoice = args.invoiceCode ? await findOpenInvoiceByCode(ctx, args.invoiceCode, Date.now()) : null;

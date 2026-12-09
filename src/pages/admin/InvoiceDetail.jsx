@@ -7,6 +7,7 @@ import LoadingSpinner from "../../components/ui/LoadingSpinner";
 import ProfitPanel from "../../components/admin/invoice/ProfitPanel";
 import InvoiceSettingsCard from "../../components/admin/invoice/InvoiceSettingsCard";
 import AdjustmentsEditor from "../../components/admin/invoice/AdjustmentsEditor";
+import AddItemsPanel from "../../components/admin/invoice/AddItemsPanel";
 import { STATUS_STYLES } from "../../components/admin/invoice/statusStyles";
 import { formatPrice } from "../../utils/format.js";
 import { useAdmin } from "../../context/AdminContext";
@@ -193,10 +194,11 @@ export default function InvoiceDetail() {
                                     </tr>
                                 ))}
                                 {summary.lines.length === 0 && (
-                                    <tr><td colSpan={4} className="py-4 text-center text-gray-400 font-semibold">No orders yet.</td></tr>
+                                    <tr><td colSpan={4} className="py-4 text-center text-gray-400 font-semibold">No items yet.</td></tr>
                                 )}
                             </tbody>
                         </table>
+                        {canEdit && <AddItemsPanel adminToken={adminToken} invoiceId={id} onError={setError} />}
                     </div>
 
                     <div className={card}>
