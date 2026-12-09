@@ -561,7 +561,7 @@ export default function AdminOrders() {
                                         </button>
                                     </>
                                 )}
-                                {selectedOrder.naboopayOrderId && selectedOrder.status === "Paid" && selectedOrder.invoiceSource !== "manual" && (
+                                {selectedOrder.naboopayOrderId && selectedOrder.status === "Paid" && (
                                     <button
                                         onClick={handleRefund}
                                         disabled={refunding}

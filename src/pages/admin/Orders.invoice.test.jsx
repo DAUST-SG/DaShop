@@ -132,12 +132,11 @@ describe('Orders invoice integration', () => {
       expect(alertSpy).toHaveBeenCalledWith('Refunded on NabooPay. The order stays on its invoice.');
     });
 
-    it('shows no Refund button for a linked order without a NabooPay transaction, an Invoiced one, or a manual link', async () => {
+    it('shows no Refund button for a linked order without a NabooPay transaction, an Invoiced one, ', async () => {
       const user = userEvent.setup();
       for (const o of [
         order({ status: 'Paid' }),
         order({ status: 'Invoiced', naboopayOrderId: 'nb1' }),
-        order({ status: 'Paid', naboopayOrderId: 'nb1', invoiceSource: 'manual' }),
       ]) {
         mockData([o], paidInvoice);
         const { unmount } = render(<MemoryRouter><AdminOrders /></MemoryRouter>);
@@ -145,6 +144,14 @@ describe('Orders invoice integration', () => {
         expect(screen.queryByRole('button', { name: /^Refund$/ })).not.toBeInTheDocument();
         unmount();
       }
+    });
+
+    it('shows Refund for a manually linked Paid order that has a NabooPay transaction (paid twice)', async () => {
+      mockData([order({ status: 'Paid', naboopayOrderId: 'nb1', invoiceSource: 'manual' })], paidInvoice);
+      const user = userEvent.setup();
+      render(<MemoryRouter><AdminOrders /></MemoryRouter>);
+      await user.click(screen.getByText('ORD-1'));
+      expect(screen.getByRole('button', { name: /^Refund$/ })).toBeInTheDocument();
     });
 
     it('does not offer Invoiced in the bulk status list but keeps it in the filters', async () => {

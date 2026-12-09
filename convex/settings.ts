@@ -1,5 +1,5 @@
 import { query, mutation } from "./_generated/server";
-import { v } from "convex/values";
+import { v, ConvexError } from "convex/values";
 import { logAudit, requirePermission } from "./auth";
 
 const mediaItem = v.object({
@@ -110,7 +110,7 @@ export const updateInvoicePaymentInfo = mutation({
     args: { adminToken: v.string(), text: v.string() },
     handler: async (ctx, args) => {
         await requirePermission(ctx, args.adminToken, "invoices");
-        if (args.text.length > 1000) throw new Error("Payment info must be 1000 characters or fewer.");
+        if (args.text.length > 1000) throw new ConvexError("Payment info must be 1000 characters or fewer.");
         const existing = await ctx.db.query("siteSettings").first();
         if (existing) {
             await ctx.db.patch(existing._id, { invoicePaymentInfo: args.text });

@@ -19,13 +19,13 @@ const adjustmentValidator = v.object({
 function cleanEntityName(name: string): string {
     const trimmed = name.trim();
     if (trimmed.length < 2 || trimmed.length > 100) {
-        throw new Error("Entity name must be 2-100 characters.");
+        throw new ConvexError("Entity name must be 2-100 characters.");
     }
     return trimmed;
 }
 
 function assertMaxLength(value: string | undefined, max: number, label: string) {
-    if (value !== undefined && value.length > max) throw new Error(`${label} must be at most ${max} characters.`);
+    if (value !== undefined && value.length > max) throw new ConvexError(`${label} must be at most ${max} characters.`);
 }
 
 function cleanEntity(entity: { name: string; contactName?: string; phone?: string; email?: string }) {
@@ -50,7 +50,7 @@ export async function issueInvoice(ctx: any, invoice: any, now: number) {
 
 function assertValidMaxItems(maxItems: number | null | undefined) {
     if (maxItems !== undefined && maxItems !== null && (!Number.isInteger(maxItems) || maxItems < 1)) {
-        throw new Error("Max items must be a positive whole number.");
+        throw new ConvexError("Max items must be a positive whole number.");
     }
 }
 
@@ -136,7 +136,7 @@ export const create = mutation({
                 break;
             }
         }
-        if (!code) throw new Error("Could not generate a unique invoice code. Try again.");
+        if (!code) throw new ConvexError("Could not generate a unique invoice code. Try again.");
 
         const year = new Date(now).getUTCFullYear();
         const prefix = `INV-${year}-`;
@@ -187,8 +187,8 @@ export const update = mutation({
     handler: async (ctx, args) => {
         await requirePermission(ctx, args.adminToken, "invoices");
         const invoice = await ctx.db.get(args.id);
-        if (!invoice) throw new Error("Invoice not found.");
-        if (!EDITABLE.includes(invoice.status)) throw new Error(`A ${invoice.status} invoice can no longer be edited.`);
+        if (!invoice) throw new ConvexError("Invoice not found.");
+        if (!EDITABLE.includes(invoice.status)) throw new ConvexError(`A ${invoice.status} invoice can no longer be edited.`);
         assertValidMaxItems(args.maxItems);
 
         const patch: Record<string, unknown> = {};
@@ -201,9 +201,9 @@ export const update = mutation({
         if (args.adjustments) {
             patch.adjustments = args.adjustments.map((a) => {
                 const label = a.label.trim();
-                if (label.length < 1 || label.length > 60) throw new Error("Adjustment label must be 1-60 characters.");
-                if (!Number.isInteger(a.value) || a.value < 0) throw new Error("Adjustment value must be a non-negative whole number.");
-                if (a.mode === "percent" && a.value > 100) throw new Error("A percent adjustment cannot exceed 100.");
+                if (label.length < 1 || label.length > 60) throw new ConvexError("Adjustment label must be 1-60 characters.");
+                if (!Number.isInteger(a.value) || a.value < 0) throw new ConvexError("Adjustment value must be a non-negative whole number.");
+                if (a.mode === "percent" && a.value > 100) throw new ConvexError("A percent adjustment cannot exceed 100.");
                 return { ...a, label };
             });
         }
@@ -224,8 +224,8 @@ export const close = mutation({
     handler: async (ctx, args) => {
         await requirePermission(ctx, args.adminToken, "invoices");
         const invoice = await ctx.db.get(args.id);
-        if (!invoice) throw new Error("Invoice not found.");
-        if (invoice.status !== "open") throw new Error("Only an open invoice can be closed.");
+        if (!invoice) throw new ConvexError("Invoice not found.");
+        if (invoice.status !== "open") throw new ConvexError("Only an open invoice can be closed.");
         await issueInvoice(ctx, invoice, Date.now());
         await logAudit(ctx, args.adminToken, "invoice.close", invoice.number);
     },
@@ -236,8 +236,8 @@ export const reopen = mutation({
     handler: async (ctx, args) => {
         await requirePermission(ctx, args.adminToken, "invoices");
         const invoice = await ctx.db.get(args.id);
-        if (!invoice) throw new Error("Invoice not found.");
-        if (invoice.status !== "issued") throw new Error("Only an issued invoice can be reopened.");
+        if (!invoice) throw new ConvexError("Invoice not found.");
+        if (invoice.status !== "issued") throw new ConvexError("Only an issued invoice can be reopened.");
         await ctx.db.patch(args.id, { status: "open" });
         await logAudit(ctx, args.adminToken, "invoice.reopen", invoice.number);
     },
@@ -263,17 +263,17 @@ export const linkOrders = mutation({
     handler: async (ctx, args) => {
         await requirePermission(ctx, args.adminToken, "invoices");
         const invoice = await ctx.db.get(args.invoiceId);
-        if (!invoice) throw new Error("Invoice not found.");
-        if (invoice.status !== "open") throw new Error("Orders can only be added to an open invoice.");
+        if (!invoice) throw new ConvexError("Invoice not found.");
+        if (invoice.status !== "open") throw new ConvexError("Orders can only be added to an open invoice.");
 
         const orders = [];
         for (const id of new Set(args.orderIds)) {
             const order = await ctx.db.get(id);
-            if (!order) throw new Error("Order not found.");
-            if (order.invoiceId) throw new Error(`Order ${order.orderId} is already on an invoice.`);
-            if (order.isGift) throw new Error(`Order ${order.orderId} is a gift order and cannot be added to an invoice.`);
+            if (!order) throw new ConvexError("Order not found.");
+            if (order.invoiceId) throw new ConvexError(`Order ${order.orderId} is already on an invoice.`);
+            if (order.isGift) throw new ConvexError(`Order ${order.orderId} is a gift order and cannot be added to an invoice.`);
             if (!LINKABLE.includes(order.status)) {
-                throw new Error(`Order ${order.orderId} is ${order.status}; only Pending Payment, Expired or Failed orders can be added.`);
+                throw new ConvexError(`Order ${order.orderId} is ${order.status}; only Pending Payment, Expired or Failed orders can be added.`);
             }
             orders.push(order);
         }
@@ -281,7 +281,7 @@ export const linkOrders = mutation({
         if (invoice.maxItems !== undefined) {
             const total = countItems(await loadOrders(ctx, args.invoiceId)) + countItems(orders);
             if (total > invoice.maxItems) {
-                throw new Error(`Adding these orders would exceed the invoice's item limit of ${invoice.maxItems}.`);
+                throw new ConvexError(`Adding these orders would exceed the invoice's item limit of ${invoice.maxItems}.`);
             }
         }
 
@@ -311,10 +311,10 @@ export const removeOrder = mutation({
     handler: async (ctx, args) => {
         await requirePermission(ctx, args.adminToken, "invoices");
         const invoice = await ctx.db.get(args.invoiceId);
-        if (!invoice) throw new Error("Invoice not found.");
-        if (!EDITABLE.includes(invoice.status)) throw new Error(`Orders cannot be removed from a ${invoice.status} invoice.`);
+        if (!invoice) throw new ConvexError("Invoice not found.");
+        if (!EDITABLE.includes(invoice.status)) throw new ConvexError(`Orders cannot be removed from a ${invoice.status} invoice.`);
         const order = await ctx.db.get(args.orderId);
-        if (!order || order.invoiceId !== args.invoiceId) throw new Error("This order is not on the invoice.");
+        if (!order || order.invoiceId !== args.invoiceId) throw new ConvexError("This order is not on the invoice.");
         await unlinkOrder(ctx, order, Date.now());
         await logAudit(ctx, args.adminToken, "invoice.remove_order", invoice.number, `Removed ${order.orderId}`);
     },
@@ -325,8 +325,8 @@ export const cancel = mutation({
     handler: async (ctx, args) => {
         await requirePermission(ctx, args.adminToken, "invoices");
         const invoice = await ctx.db.get(args.id);
-        if (!invoice) throw new Error("Invoice not found.");
-        if (!EDITABLE.includes(invoice.status)) throw new Error(`A ${invoice.status} invoice cannot be cancelled.`);
+        if (!invoice) throw new ConvexError("Invoice not found.");
+        if (!EDITABLE.includes(invoice.status)) throw new ConvexError(`A ${invoice.status} invoice cannot be cancelled.`);
         const now = Date.now();
         const orders = await loadOrders(ctx, args.id);
         for (const order of orders) await unlinkOrder(ctx, order, now);
@@ -340,12 +340,12 @@ export const markPaid = mutation({
     handler: async (ctx, args) => {
         await requirePermission(ctx, args.adminToken, "invoices");
         const invoice = await ctx.db.get(args.id);
-        if (!invoice) throw new Error("Invoice not found.");
-        if (!EDITABLE.includes(invoice.status)) throw new Error(`A ${invoice.status} invoice cannot be marked as paid.`);
+        if (!invoice) throw new ConvexError("Invoice not found.");
+        if (!EDITABLE.includes(invoice.status)) throw new ConvexError(`A ${invoice.status} invoice cannot be marked as paid.`);
         const orders = await loadOrders(ctx, args.id);
-        if (orders.length === 0) throw new Error("Add at least one order first.");
+        if (orders.length === 0) throw new ConvexError("Add at least one order first.");
         const summary = computeInvoice(orders, invoice.adjustments);
-        if (summary.total <= 0) throw new Error("The invoice total must be greater than zero.");
+        if (summary.total <= 0) throw new ConvexError("The invoice total must be greater than zero.");
 
         const now = Date.now();
         if (invoice.status === "open") await issueInvoice(ctx, invoice, now);
